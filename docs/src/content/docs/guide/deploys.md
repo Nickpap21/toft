@@ -298,6 +298,9 @@ server. It checks each save and each deploy, and refuses, for example:
 - the Docker socket, and bind mounts of host paths;
 - volumes that mount a host disk, a network share (nfs, cifs) or come from
   a volume plugin;
+- log drivers that send a service's logs off the server (loki, syslog,
+  gelf, fluentd, splunk), which the Docker daemon does from the server's
+  own network;
 - another stack's external volumes, or networks outside the service's
   environment;
 - commands run on the server's host (Settings → Lifecycle hooks → Before

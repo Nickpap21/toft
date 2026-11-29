@@ -415,11 +415,11 @@ func TestStartSlotResumesWithTheSlotItChose(t *testing.T) {
 // driver, capped, whatever its Loki; elsewhere a Loki URL keeps the Loki
 // plugin with its labels, and no Loki keeps Docker's default (D-113).
 func TestStartSlotLogDriver(t *testing.T) {
-	start := func(cfg NetConfig, loki string) container.LogConfig {
+	start := func(cfg NetConfig, loki string, pin ...string) container.LogConfig {
 		f := fakedocker.New(t)
 		labels := map[string]string{LabelServiceID: slotSvcID, LabelDeploymentID: "dep-1"}
 		require.NoError(t, StartSlot(context.Background(), f.Client(), cfg, netplan.LegacyPlan(slotSvcID, "web", "", ""),
-			Slot{ServiceID: slotSvcID, ServiceName: "web", Image: "app:2", Labels: labels, LokiURL: loki}, &SlotSwitch{}, nil))
+			Slot{ServiceID: slotSvcID, ServiceName: "web", Image: "app:2", Labels: labels, LokiURL: loki, LokiPin: strings.Join(pin, "")}, &SlotSwitch{}, nil))
 		return f.ByName(slotBlue).LogConfig
 	}
 
@@ -431,6 +431,11 @@ func TestStartSlotLogDriver(t *testing.T) {
 	assert.Equal(t, "https://loki.example.com/loki/api/v1/push", plugin.Config["loki-url"])
 	assert.Equal(t, "container_name="+slotBlue+",service_id="+slotSvcID, plugin.Config["loki-external-labels"])
 	assert.Equal(t, "non-blocking", plugin.Config["mode"], "an app never waits on Loki")
+	assert.NotContains(t, plugin.Config, "loki-proxy-url")
+
+	pinned := start(NetConfig{}, "http://loki.example.com:3100", "203.0.113.7:3100")
+	assert.Equal(t, "http://loki.example.com:3100/loki/api/v1/push", pinned.Config["loki-url"], "the name stays in the request")
+	assert.Equal(t, "http://203.0.113.7:3100", pinned.Config["loki-proxy-url"], "the checked address is the one connected to")
 
 	assert.Equal(t, container.LogConfig{}, start(NetConfig{}, ""))
 }

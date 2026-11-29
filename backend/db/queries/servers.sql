@@ -134,6 +134,15 @@ LEFT JOIN environments e ON e.id = s.environment_id
 LEFT JOIN projects p ON p.id = COALESCE(e.project_id, s.project_id)
 WHERE s.server_id = sqlc.arg(server_id) AND COALESCE(p.org_id, s.scoped_org_id) = sqlc.arg(org_id);
 
+-- name: ListServerIDsByProjects :many
+-- The servers the projects' services run on (by the service's project or
+-- its environment's); the panel's own server (NULL) has no row. ARRAY()
+-- rather than IN lets the planner OR the two services indexes.
+SELECT DISTINCT s.server_id::uuid AS server_id FROM services s
+WHERE s.server_id IS NOT NULL
+  AND (s.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+       OR s.environment_id = ANY(ARRAY(SELECT e.id FROM environments e WHERE e.project_id = ANY(sqlc.arg(project_ids)::uuid[]))));
+
 -- name: CountSharedServicesOnServer :one
 -- Services on a server that belong to a workspace it is shared with.
 SELECT count(*) FROM services s

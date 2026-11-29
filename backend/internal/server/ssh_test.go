@@ -114,6 +114,9 @@ func (r *fakeRepo) ListSharedWithOrg(_ context.Context, orgID string) ([]SharedS
 	}
 	return out, nil
 }
+func (r *fakeRepo) ListServerIDsByProjects(context.Context, []string) ([]string, error) {
+	return []string{}, nil
+}
 func (r *fakeRepo) CountOrgServicesOnServer(_ context.Context, serverID, orgID string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

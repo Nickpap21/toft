@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,10 +116,11 @@ type follower struct {
 }
 
 func newShipper(dc *client.Client) *shipper {
+	subnets := func(ctx context.Context) ([]netip.Prefix, error) { return rollout.Subnets(ctx, dc) }
 	return &shipper{
 		dc:       dc,
 		services: func() []agentproto.DesiredService { return heldDesired().Services },
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http:     lokiClient(net.DefaultResolver.LookupNetIP, subnets, net.InterfaceAddrs),
 		poll:     shipPoll, wait: batchWait, retry: backoff,
 		followers: map[string]*follower{}, drained: map[string]bool{}, unread: map[string]bool{},
 	}

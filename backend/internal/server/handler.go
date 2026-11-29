@@ -158,13 +158,19 @@ func (h *Handler) listServers(c *gin.Context) {
 		respond.Error(c, http.StatusForbidden, "no org context")
 		return
 	}
-	servers, err := h.service.ListServers(c.Request.Context(), orgID)
+	var projectIDs []string // nil: every server
+	// An agent connected to some projects sees the servers their services
+	// run on alone (D-100).
+	if a, ok := middleware.AgentFrom(c); ok && !a.AllProjects {
+		projectIDs = append([]string{}, a.ProjectIDs...) // never nil: no projects is none
+	}
+	servers, err := h.service.ListServers(c.Request.Context(), orgID, projectIDs)
 	if err != nil {
 		h.log.Error("list servers failed", zap.Error(err), zap.String("org_id", orgID))
 		respond.Error(c, http.StatusInternalServerError, "failed to list servers")
 		return
 	}
-	shared, err := h.service.ListSharedWithOrg(c.Request.Context(), orgID)
+	shared, err := h.service.ListSharedWithOrg(c.Request.Context(), orgID, projectIDs)
 	if err != nil {
 		h.log.Error("list shared servers failed", zap.Error(err), zap.String("org_id", orgID))
 		respond.Error(c, http.StatusInternalServerError, "failed to list servers")
@@ -515,10 +521,25 @@ func (h *Handler) handleGetCapacitySummary(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var projectIDs []string // nil: no narrowing
+	// An agent connected to some projects sees the servers their services
+	// run on alone, without the other workspaces' part (D-100).
+	if a, ok := middleware.AgentFrom(c); ok && !a.AllProjects {
+		projectIDs = append([]string{}, a.ProjectIDs...) // never nil: no projects is none
+	}
+	in, err := h.service.InProjects(ctx, id, projectIDs)
+	if err != nil {
+		h.log.Error("server projects check failed", zap.Error(err), zap.String("server_id", id))
+		respond.Error(c, http.StatusInternalServerError, "failed to verify ownership")
+		return
+	}
+	if !in {
+		respond.Error(c, http.StatusNotFound, "server not found")
+		return
+	}
 	var summary *CapacitySummary
-	var err error
 	if owns {
-		summary, err = h.service.GetCapacitySummary(ctx, id)
+		summary, err = h.service.GetCapacitySummary(ctx, id, projectIDs)
 	} else {
 		// A guest sees its share only: no live figures for the whole server.
 		summary, err = h.service.GetCapacitySummaryFor(ctx, id, middleware.OrgIDFrom(c))

@@ -6,6 +6,148 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
+## 1.2.5 (2026-11-29)
+
+Three security fixes, all for an instance whose members, API keys or
+agents aren't all trusted alike. A service's logs go only to Toft's own
+Loki or to an address that doesn't lead back into the server. An
+untrusted preview refuses a Compose stack. A key or an agent limited to
+some projects stays inside them in three more places. No migration.
+Upgrade from 1.2.4.
+
+### Before upgrading
+
+- **A compose stack that names a log driver is refused** on its next
+  save or deploy (`log_driver`): a `logging.driver` other than
+  `json-file`, `local` or `none` in a service, or, with no driver
+  named, a log option other than the file drivers' (`max-size`,
+  `max-file`, `compress`, `labels`, `labels-regex`, `env`, `env-regex`,
+  `tag`, `mode`, `max-buffer-size`). The Docker daemon sends
+  such logs from the server's own network (Security, below). An
+  instance operator can grant the stack an exception (the Deploys
+  guide, "Deploy policy"); it holds for that driver with those
+  options, so a changed address needs a new one. On a server connected
+  through the agent Toft already replaced a stack's logging with its
+  own; there the stack is refused all the same, and what it named was
+  never used.
+- **A Loki address of your own that leads back into the server no
+  longer gets logs.** Refused when set, as before: an address of the
+  server's loopback. Checked now on every deploy, with every address a
+  name resolves to: loopback and link-local addresses in any written
+  form, the cloud metadata addresses, the server's Docker networks and
+  the address pool its Docker takes new ones from (`10.203.0.0/16` on a
+  server Toft provisioned), and the server's own public and private
+  addresses, with the one the panel reaches the server at, on any port
+  but 80 and 443. A service whose Loki address
+  fails the check deploys, keeps its logs on the server, and its
+  deploy's log says why, with the address of the server it led to. A
+  Loki you run as a service on the same server is reached by its
+  domain, through Traefik; a Loki on another host of a private network
+  works as before. Two limits: a server's Docker networks are read at
+  each deploy, so an address inside a network made afterwards is
+  refused from the service's next deploy (a server Toft provisioned
+  refuses its whole address pool from the start); and a server whose
+  Docker networks or own addresses can't be read at a deploy, the
+  panel's own server without its host helper among them, ships to no
+  Loki of your own: the deploy's log says the address couldn't be
+  checked.
+- **An `http` Loki address whose name the panel can't resolve keeps
+  logs on the server.** The panel resolves the name once, at deploy,
+  and the server's log driver then connects to that address and to
+  nothing else until the next deploy. A name only the server's own DNS
+  knows fails that; use an address, `https`, or a name the panel
+  resolves too. If the Loki's address changes, deploy the service
+  again.
+- **A server connected through the agent ships to a Loki of your own
+  only once its agent runs 1.2.5.** The panel upgrades an agent when it
+  reconnects after the upgrade. Until then such a server's services
+  ship to the Loki Toft wires, or keep their logs on the server. No
+  alert opens for this: check the agent's version on each server's
+  page.
+- **An untrusted preview refuses a Compose stack**, when it starts and
+  on every later deploy, with the reason on the preview's card and a
+  failed check on the commit. An untrusted preview is one opened or
+  pushed to with an API key, or opened by an agent. A preview opened by
+  an owner or a developer builds a stack as before.
+- **An API key limited to one project stays inside it** when it clones
+  an issue (sub-tasks and relations of other projects aren't copied; an
+  issue whose parent is in another project answers 404
+  `issue_not_found`) and when it removes a relation (one to another
+  project's issue answers 404 `issue_not_found`, as adding one did).
+  Unchanged: when such a key ships or cancels its own issue, the
+  workspace's automation still acts on the issues linked to it in other
+  projects.
+- **An agent connected to some projects sees only the servers its
+  projects' services run on**, in the servers list and the shared
+  servers list, and a server's capacity summary without its list of
+  workspaces. A server none of its projects use answers 404. It still
+  sees the whole record and the server-wide totals of the servers it is
+  shown. An agent connected to every project sees what it saw.
+
+### After upgrading
+
+- **Redeploy the services that ship to a Loki of your own.** A
+  container made before the upgrade keeps the log address it was made
+  with until its service is deployed again. To list them, on each
+  server as root:
+
+  ```sh
+  docker ps -aq | xargs -r docker inspect --format '{{.Name}} {{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}' | grep -Ev '^[^ ]+ (json-file|local|none) |"loki-url":"http://127\.0\.0\.1:'
+  ```
+
+  It prints every container whose logs leave the server by anything
+  but the Loki Toft wires. Redeploy each one's service. What it still
+  prints afterwards is a Loki of your own that passed the checks (its
+  options have a `loki-proxy-url`, or its address is `https`), or a
+  stack's log driver an operator granted.
+- **Close or remove untrusted previews of projects that have a Compose
+  stack.** A stack such a preview started before the upgrade keeps
+  running until the preview is removed or its pull request closes.
+- **Check the agent's version on every server connected through the
+  agent** (above).
+
+### Security
+
+- **A service's logs can't be sent back into the server**
+  (High, GHSA-3vhq-h7xm-8cq7). A member with the developer role could have a
+  server send a service's log lines to an address of their choosing
+  from the server's own network: through the Loki address of a project
+  or a workspace, whose check read the address as written and missed
+  `[::ffff:0.0.0.0]`, a name that resolves to `127.0.0.1`, link-local
+  addresses, the server's Docker networks, its own addresses and, on a
+  server connected through the agent, a redirect; and through a compose
+  stack's `logging:`, which no rule looked at on the panel's server and
+  on servers connected over SSH. On a server more than one workspace
+  uses, that wrote into another workspace's Loki, which listens on the
+  server's loopback with no credential; a stack's `syslog` driver also
+  told, by a failed deploy, which ports of the server and its private
+  network answer. Fixed as described under "Before upgrading"; an
+  address written as an IP is checked like a name, the agent follows no
+  redirect, and an agent older than 1.2.5 is sent only the address of
+  the Loki Toft wires.
+- **An untrusted preview's Compose stack ran outside the preview
+  firewall** (Medium, GHSA-2v3c-8fq4-3hh3). The firewall keeps an untrusted preview from
+  private addresses and from sending mail by the name of its network's
+  bridge, and a stack's own networks have other names: after a member
+  approved the commit, the stack's containers reached the server's
+  private network and TCP port 25. The Dockerfile check for untrusted
+  previews skipped a stack's `build:` too. An untrusted preview now
+  refuses a Compose stack.
+- **A key or an agent limited to some projects read and wrote outside
+  them** (Medium, GHSA-v5wv-59m2-33rq), inside its own workspace: a project's key copied
+  another project's sub-tasks by cloning their parent and wrote
+  relations and history lines onto other projects' issues, by cloning
+  and by removing a relation; an agent connected to some projects
+  listed every server of the workspace, with its address, SSH user and
+  port and host key fingerprint, and the workspaces that share a
+  server.
+- **A build folder that is itself a link is checked for links out**
+  (Low). Where a service's base directory was a symbolic link, the
+  links under it weren't checked, and a Nixpacks build on the panel's
+  server read the files they named outside the build. Only an install
+  whose backend doesn't run as root was affected, which Toft doesn't
+  ship.
+
 ## 1.2.4 (2026-11-25)
 
 Three security fixes. Every build runs on a builder of Toft's own, on a

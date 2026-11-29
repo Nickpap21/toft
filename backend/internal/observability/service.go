@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Nickpap21/toft/backend/internal/catalog"
+	"github.com/Nickpap21/toft/backend/pkg/netcheck"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -102,19 +103,19 @@ func validateURL(field, raw string) error {
 	return nil
 }
 
-// isLoopback reports whether a URL's host is this machine: localhost or a
-// loopback or unspecified address.
+// isLoopback reports whether a URL's host is the machine that dials it:
+// localhost or an address netcheck.IsLocal names.
 func isLoopback(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}
-	host := u.Hostname()
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && (ip.IsLoopback() || ip.IsUnspecified())
+	return err == nil && netcheck.IsLocal(ip)
 }
 
 // ErrLokiAlias: Loki's address is a container alias such as
@@ -145,7 +146,7 @@ func (s *Service) UpsertLoki(ctx context.Context, orgID, projectID string, input
 	if isLoopback(input.LokiURL) {
 		// 127.0.0.1 is Toft's to give: on a shared server it is another
 		// workspace's Loki (D-148).
-		return nil, fmt.Errorf("loki_url: a 127.0.0.1 address is the Loki on that server, which Toft wires itself: %w", ErrInvalidURL)
+		return nil, fmt.Errorf("loki_url: an address of the server itself, such as 127.0.0.1, is the Loki on that server, which Toft wires itself: %w", ErrInvalidURL)
 	}
 	if err := s.ownService(ctx, orgID, projectID, input.ServiceID); err != nil {
 		return nil, err

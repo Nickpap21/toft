@@ -159,8 +159,9 @@ func (s *Service) UpdateCapacity(ctx context.Context, serverID string, input Upd
 	return s.repo.UpdateCapacity(ctx, serverID, input)
 }
 
-// GetCapacitySummary returns total, allocated, and live resource data for a server.
-func (s *Service) GetCapacitySummary(ctx context.Context, serverID string) (*CapacitySummary, error) {
+// GetCapacitySummary returns total, allocated, and live resource data for a
+// server; without what each workspace reserves unless projectIDs is nil.
+func (s *Service) GetCapacitySummary(ctx context.Context, serverID string, projectIDs []string) (*CapacitySummary, error) {
 	srv, err := s.repo.GetByID(ctx, serverID)
 	if err != nil {
 		return nil, fmt.Errorf("get server: %w", err)
@@ -183,7 +184,7 @@ func (s *Service) GetCapacitySummary(ctx context.Context, serverID string) (*Cap
 			summary.AllocatedMemoryMB = allocMem
 		}
 	}
-	if r, ok := s.allocReader.(workspaceAllocReader); ok {
+	if r, ok := s.allocReader.(workspaceAllocReader); ok && projectIDs == nil {
 		ws, err := r.WorkspaceAllocations(ctx, serverID)
 		if err != nil {
 			return nil, fmt.Errorf("workspace allocations: %w", err)

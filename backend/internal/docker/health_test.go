@@ -2,9 +2,11 @@ package docker
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 
 	"github.com/Nickpap21/toft/backend/internal/rollout"
+	"github.com/Nickpap21/toft/backend/internal/rollout/fakedocker"
 	"github.com/Nickpap21/toft/backend/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,4 +98,24 @@ func TestHasLokiPlugin(t *testing.T) {
 	assert.True(t, hasLokiPlugin([]string{"loki:latest true"}))
 	assert.False(t, hasLokiPlugin([]string{"loki:latest false"}), "a disabled plugin can't take logs")
 	assert.False(t, hasLokiPlugin([]string{"", "vieux/sshfs:latest true"}))
+}
+
+// The panel's server and an SSH server both name the subnets of the Docker
+// networks they have, with no address pool set too: a Loki address inside
+// one is another container's (deployment.lokiChecked).
+func TestDockerSubnetsOnBothOrchestratorsWithNoAddressPool(t *testing.T) {
+	f := fakedocker.New(t)
+	f.AddNetwork("paas-env-other-workspace", nil).Subnet = "172.19.0.0/16"
+	want := []netip.Prefix{netip.MustParsePrefix("172.19.0.0/16")}
+
+	got, err := (&LocalOrchestrator{dockerClient: f.Client(), log: zap.NewNop()}).DockerSubnets(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "the panel's server")
+
+	got, err = (&RemoteOrchestrator{host: &fakeHost{docker: f}}).DockerSubnets(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "an SSH server")
+
+	_, err = (&RemoteOrchestrator{host: &fakeHost{}}).DockerSubnets(context.Background())
+	assert.Error(t, err, "no Docker, no list: unchecked is refused")
 }

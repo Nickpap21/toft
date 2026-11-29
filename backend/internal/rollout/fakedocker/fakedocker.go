@@ -101,6 +101,7 @@ type Network struct {
 	Labels  map[string]string
 	Members map[string]bool // container IDs
 	Created time.Time
+	Subnet  string // its IPAM subnet, "" for none
 }
 
 // Docker is the slice of the Docker Engine API the slot, inspection,
@@ -164,6 +165,8 @@ type Docker struct {
 	// The host's size (GET /info).
 	NCPU     int
 	MemTotal int64
+	// AddressPools are the bases of its default-address-pools (GET /info).
+	AddressPools []string
 }
 
 // Sample is what the stats endpoint reports for a container.
@@ -317,7 +320,11 @@ func (f *Docker) inspectNetwork(n *Network) map[string]any {
 			members[id] = map[string]string{"Name": c.Name}
 		}
 	}
-	return map[string]any{"Name": n.Name, "Id": n.ID, "Driver": n.Driver, "Labels": n.Labels, "Containers": members, "Created": n.Created}
+	ipam := []map[string]string{}
+	if n.Subnet != "" {
+		ipam = append(ipam, map[string]string{"Subnet": n.Subnet})
+	}
+	return map[string]any{"Name": n.Name, "Id": n.ID, "Driver": n.Driver, "Labels": n.Labels, "Containers": members, "Created": n.Created, "IPAM": map[string]any{"Config": ipam}}
 }
 
 // serveNetworks answers the network endpoints; it reports whether it did.
@@ -620,7 +627,11 @@ func (f *Docker) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/_ping":
 		_, _ = io.WriteString(w, "OK")
 	case r.Method == http.MethodGet && path == "/info":
-		writeJSON(w, http.StatusOK, map[string]any{"NCPU": f.NCPU, "MemTotal": f.MemTotal})
+		pools := []map[string]any{}
+		for _, b := range f.AddressPools {
+			pools = append(pools, map[string]any{"Base": b, "Size": 24})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"NCPU": f.NCPU, "MemTotal": f.MemTotal, "DefaultAddressPools": pools})
 	case r.Method == http.MethodGet && path == "/containers/json":
 		f.list(w, r)
 	case r.Method == http.MethodGet && path == "/events" && f.EventsErr:

@@ -442,6 +442,51 @@ func newDestFixture() *destFixture {
 	return f
 }
 
+// HostAddrs reads the panel's host (nil server) or a server's own, IPv6
+// too. No shell on the panel's host, a failed read, or an answer that
+// lists nothing, is an error: what reads it must not take that for none.
+func TestHostAddrs(t *testing.T) {
+	const eth = "2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\\       valid_lft forever\n" +
+		"2: eth0    inet6 2001:db8::5/64 scope global \\       valid_lft forever\n" +
+		"3: wg0    inet 10.9.0.1 peer 10.9.0.2/32 scope global wg0\n" +
+		"4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n"
+	answer := eth
+	sh := &fakeShell{answer: func(cmd string) string {
+		if cmd != hostAddrsCmd {
+			return ""
+		}
+		return answer
+	}}
+	s := NewService(&fakeRepo{servers: map[string]*Server{}}, "")
+	s.WithSSH(shellConn{testServerID: sh}, nil)
+	s.WithBuildDestinations(nil, nil, panelShell{sh}, nil, nil)
+	ctx := context.Background()
+	want := []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("2001:db8::5"), netip.MustParseAddr("10.9.0.1"), netip.MustParseAddr("172.17.0.1")}
+
+	own, err := s.HostAddrs(ctx, &Server{ID: testServerID, Name: "web-1"})
+	require.NoError(t, err)
+	assert.Equal(t, want, own)
+	own, err = s.HostAddrs(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, want, own, "the panel's host, through its helper")
+
+	answer = ""
+	_, err = s.HostAddrs(ctx, nil)
+	assert.ErrorContains(t, err, "none listed", "an empty answer would refuse nothing")
+	answer = "2: eth0    inet garbage scope global eth0"
+	_, err = s.HostAddrs(ctx, nil)
+	assert.Error(t, err)
+	sh.fails = func(string) bool { return true }
+	_, err = s.HostAddrs(ctx, nil)
+	assert.Error(t, err)
+
+	s.WithBuildDestinations(nil, nil, panelShell{}, nil, nil)
+	_, err = s.HostAddrs(ctx, nil)
+	assert.ErrorContains(t, err, "no shell", "no host helper: unread, never none")
+	_, err = (&Service{}).HostAddrs(ctx, nil)
+	assert.ErrorContains(t, err, "no shell", "build destinations not enabled")
+}
+
 func TestOnlyOperatorsSeeOrChangeBuildDestinations(t *testing.T) {
 	f := newDestFixture()
 	ctx := context.Background()

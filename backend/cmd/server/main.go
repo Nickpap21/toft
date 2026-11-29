@@ -510,7 +510,7 @@ type workspaceContents struct {
 }
 
 func (w workspaceContents) DeleteAll(ctx context.Context, orgID string) error {
-	servers, err := w.servers.ListServers(ctx, orgID)
+	servers, err := w.servers.ListServers(ctx, orgID, nil)
 	if err != nil {
 		return err
 	}
@@ -541,7 +541,7 @@ func (w workspaceContents) DeleteAll(ctx context.Context, orgID string) error {
 			return fmt.Errorf("delete server %s: %w", srv.Name, err)
 		}
 	}
-	projects, err := w.projects.ListProjects(ctx, orgID)
+	projects, err := w.projects.ListProjects(ctx, orgID, nil)
 	if err != nil {
 		return err
 	}
@@ -1010,6 +1010,7 @@ func main() {
 	serviceHandler.WithFirstDeploys(deploymentHandler)
 	deploymentSvc.WithHashKey(hashKey)
 	deploymentSvc.WithServerReader(serverSvc)
+	deploymentSvc.WithHostAddrs(serverSvc)
 	webhookHandler := webhook.NewHandler(serviceSvc, deploymentSvc, serverSvc, domainSvc, envvarSvc, environmentSvc, projectSvc,
 		webhook.NewSecrets(webhook.NewPostgresRepository(pool), keys), logger.Named("webhook.handler"))
 	webhookHandler.WithAudit(orgSvc)

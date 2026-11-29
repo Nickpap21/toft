@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,8 +163,31 @@ func (s *Service) GetServer(ctx context.Context, id string) (*Server, error) {
 	return s.repo.GetByID(ctx, id)
 }
 
-func (s *Service) ListServers(ctx context.Context, orgID string) ([]Server, error) {
-	return s.repo.ListByOrg(ctx, orgID)
+// ListServers returns the workspace's servers, only those projectIDs'
+// services run on unless it is nil.
+func (s *Service) ListServers(ctx context.Context, orgID string, projectIDs []string) ([]Server, error) {
+	servers, err := s.repo.ListByOrg(ctx, orgID)
+	if err != nil || projectIDs == nil {
+		return servers, err
+	}
+	ids, err := s.repo.ListServerIDsByProjects(ctx, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(servers, func(v Server) bool { return !slices.Contains(ids, v.ID) }), nil
+}
+
+// InProjects reports whether projectIDs' services run on the server; nil
+// projectIDs is no narrowing.
+func (s *Service) InProjects(ctx context.Context, serverID string, projectIDs []string) (bool, error) {
+	if projectIDs == nil {
+		return true, nil
+	}
+	ids, err := s.repo.ListServerIDsByProjects(ctx, projectIDs)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(ids, serverID), nil
 }
 
 // ListAllServers returns all servers regardless of org. Used for health polling.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"time"
 
@@ -68,6 +69,14 @@ func (s *Service) SyncDesired(ctx context.Context) {
 	}
 }
 
+// toftLoki reports whether addr is Toft's own wiring, a workspace's catalog
+// Loki on the server (http://127.0.0.1:port). It parses the address: a
+// prefix match alone would pass http://127.0.0.1:1@other.example.com.
+func toftLoki(addr string) bool {
+	u, err := url.Parse(addr)
+	return err == nil && u.Scheme == "http" && u.User == nil && u.Hostname() == "127.0.0.1" && u.Port() != ""
+}
+
 // pushDesired sends serverID's agent the desired state when it is behind
 // (or full is set: it just connected), or else asks it for the drift
 // against the state it holds, and records its answer. unfreeze sends the
@@ -77,7 +86,8 @@ func (s *Service) pushDesired(ctx context.Context, serverID string, full, unfree
 	if s.agents.desired == nil {
 		return nil, nil
 	}
-	if st, ok := s.agents.hub.State(serverID); !ok || !st.Connected || !slices.Contains(st.Caps, agentproto.CapDesired) {
+	st, ok := s.agents.hub.State(serverID)
+	if !ok || !st.Connected || !slices.Contains(st.Caps, agentproto.CapDesired) {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -95,6 +105,15 @@ func (s *Service) pushDesired(ctx context.Context, serverID string, full, unfree
 		// Read after the generation: a change in between is sent again.
 		if req.Services, err = s.agents.desired.DesiredOn(ctx, serverID); err != nil {
 			return nil, fmt.Errorf("list the server's services: %w", err)
+		}
+		// An agent that doesn't check the Loki addresses it dials is sent
+		// only Toft's own: a person-set one could lead it to its server.
+		if !slices.Contains(st.Caps, agentproto.CapLokiChecked) {
+			for i := range req.Services {
+				if !toftLoki(req.Services[i].Loki) {
+					req.Services[i].Loki = ""
+				}
+			}
 		}
 	}
 	srv, err := s.repo.GetByID(ctx, serverID)

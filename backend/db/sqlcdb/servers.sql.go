@@ -1153,6 +1153,36 @@ func (q *Queries) ListServerAgentsByOrg(ctx context.Context, orgID pgtype.UUID) 
 	return items, nil
 }
 
+const listServerIDsByProjects = `-- name: ListServerIDsByProjects :many
+SELECT DISTINCT s.server_id::uuid AS server_id FROM services s
+WHERE s.server_id IS NOT NULL
+  AND (s.project_id = ANY($1::uuid[])
+       OR s.environment_id = ANY(ARRAY(SELECT e.id FROM environments e WHERE e.project_id = ANY($1::uuid[]))))
+`
+
+// The servers the projects' services run on (by the service's project or
+// its environment's); the panel's own server (NULL) has no row. ARRAY()
+// rather than IN lets the planner OR the two services indexes.
+func (q *Queries) ListServerIDsByProjects(ctx context.Context, projectIds []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listServerIDsByProjects, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var server_id pgtype.UUID
+		if err := rows.Scan(&server_id); err != nil {
+			return nil, err
+		}
+		items = append(items, server_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServerSSHKeys = `-- name: ListServerSSHKeys :many
 SELECT id, ssh_key FROM servers WHERE ssh_key <> ''
 `

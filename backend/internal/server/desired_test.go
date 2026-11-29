@@ -47,6 +47,47 @@ func (oneService) DesiredOn(context.Context, string) ([]agentproto.DesiredServic
 	return []agentproto.DesiredService{{ID: "svc-1", Running: true, Deployment: "dep-1"}}, nil
 }
 
+type twoLokis struct{}
+
+func (twoLokis) DesiredOn(context.Context, string) ([]agentproto.DesiredService, error) {
+	return []agentproto.DesiredService{
+		{ID: "svc-1", Loki: "http://loki.example.com:3100"},
+		{ID: "svc-2", Loki: "http://127.0.0.1:39101"},
+		{ID: "svc-3", Loki: "http://127.0.0.1:1@loki.example.com:3100"},
+	}, nil
+}
+
+// An agent that doesn't check the Loki addresses it dials is sent only
+// Toft's own (http://127.0.0.1:), never one a person set.
+func TestDesiredStateBlanksLokiForAgentsThatDontCheckIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps []string
+		want []string
+	}{
+		{"without", []string{agentproto.CapRollout, agentproto.CapDesired}, []string{"", "http://127.0.0.1:39101", ""}},
+		{"with", []string{agentproto.CapRollout, agentproto.CapDesired, agentproto.CapLokiChecked}, []string{"http://loki.example.com:3100", "http://127.0.0.1:39101", "http://127.0.0.1:1@loki.example.com:3100"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store, hub := agentService(t)
+			host := &desiredHost{}
+			svc.WithSSH(desiredConn{host}, nil)
+			svc.WithDesired(twoLokis{})
+			hub.known, hub.state = true, agenthub.State{Connected: true, Caps: tc.caps}
+			store.spec = 1
+
+			svc.pushDesired(context.Background(), "s1", true, false)
+			require.Len(t, host.sent, 1)
+			require.Len(t, host.sent[0].Services, 3)
+			var got []string
+			for _, svc := range host.sent[0].Services {
+				got = append(got, svc.Loki)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // An agent behind the panel's generation is sent the services; one up to
 // date is only asked for its drift. Its answer is recorded either way, and
 // an agent that can't keep the desired state is left alone.

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -31,6 +33,7 @@ import (
 	"github.com/Nickpap21/toft/backend/internal/service"
 	"github.com/Nickpap21/toft/backend/pkg/actor"
 	"github.com/Nickpap21/toft/backend/pkg/gitcred"
+	"github.com/Nickpap21/toft/backend/pkg/netcheck"
 	"github.com/moby/go-archive"
 	"go.uber.org/zap"
 )
@@ -207,6 +210,19 @@ type LoopbackPorts interface {
 // Both orchestrators implement it.
 type LokiDriverChecker interface {
 	HasLokiDriver(ctx context.Context) (bool, error)
+}
+
+// DockerSubnetLister lists the subnets of a server's Docker networks: the
+// addresses only that server's containers have. Both orchestrators
+// implement it.
+type DockerSubnetLister interface {
+	DockerSubnets(ctx context.Context) ([]netip.Prefix, error)
+}
+
+// HostAddrReader reads the addresses of a server's own interfaces, an
+// error where no shell reaches the host. Satisfied by *server.Service.
+type HostAddrReader interface {
+	HostAddrs(ctx context.Context, srv *server.Server) ([]netip.Addr, error)
 }
 
 // ObservabilityRegistrar auto-registers a service in the observability config
@@ -614,6 +630,9 @@ type TriggerInput struct {
 	RollbackImageTag string
 	// LokiURL, when non-empty, configures the Loki Docker log driver on the container.
 	LokiURL string
+	// LokiPin is the host:port the driver connects to for LokiURL, "" when
+	// it resolves the address itself (lokiChecked).
+	LokiPin string
 	// Recreate: stop the previous container before the new one starts
 	// (service.EffectiveDeployStrategy is recreate, D-42).
 	Recreate bool
@@ -715,6 +734,13 @@ type Service struct {
 	envSvc         *envPkg.Service
 	orgSvc         OrgAuditWriter
 	versionCache   VersionCacheInvalidator
+
+	// lookupIP resolves a Loki address's name (lokiChecked); nil = the
+	// system resolver.
+	lookupIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	// hostAddrs reads a server's own addresses (lokiChecked); nil = they
+	// go unchecked.
+	hostAddrs HostAddrReader
 
 	// buildSlots bounds how many deploys clone and build at once
 	// (WithBuildSlots); nil means no bound.
@@ -1110,6 +1136,10 @@ type HostUpdateGate interface {
 // ErrServerUpdating refuses a deploy while the server's Docker updates or
 // the server reboots (D-134).
 var ErrServerUpdating = errors.New("the server's Docker is updating or the server is rebooting: deploy again once that's done")
+
+// WithHostAddrs has a Loki address checked against a server's own
+// addresses.
+func (s *Service) WithHostAddrs(r HostAddrReader) { s.hostAddrs = r }
 
 // WithHostUpdates has deploys wait for a host's Docker update or reboot.
 func (s *Service) WithHostUpdates(g HostUpdateGate) { s.hostUpdates = g }
@@ -2148,7 +2178,11 @@ func (s *Service) lokiFor(ctx context.Context, input TriggerInput, orch Orchestr
 			"(Workspace services → Logs and metrics → Set an external Loki address)")
 		return ""
 	case addr == "" && t.URL != "" && !self:
-		appendLog("→ Logs stay on this server: Loki's address, " + t.URL + ", is a container alias, which Docker's log driver can't resolve. " +
+		why := "is this server itself, where only the Loki Toft wires is reached. "
+		if IsContainerAlias(t.URL) {
+			why = "is a container alias, which Docker's log driver can't resolve. "
+		}
+		appendLog("→ Logs stay on this server: Loki's address, " + t.URL + ", " + why +
 			"Give Loki an address every server reaches (Workspace services → Logs and metrics → Set an external Loki address)")
 		return ""
 	case addr == "":
@@ -2167,6 +2201,112 @@ func (s *Service) lokiFor(ctx context.Context, input TriggerInput, orch Orchestr
 		appendLog("→ Logs go to Loki on this server (127.0.0.1:" + strconv.Itoa(t.Port) + ")")
 	}
 	return addr
+}
+
+// lokiChecked is input.LokiURL as the server's Docker log driver may use
+// it, and the host:port the driver connects to for it (pin). An address a
+// person set must not lead to the server itself or to one of its
+// containers: there it is another workspace's Loki, or the panel's own
+// services. The server's own addresses pass on ports 80 and 443 only: they
+// are Traefik's, which routes by name to the workspace's own Loki. Docker's driver resolves a name each time it connects, so the
+// name is resolved here, once, every address it has is checked, and an
+// http address is pinned: the driver gets the checked address as its
+// proxy, connects to nothing else and still sends the name. An https
+// address isn't pinned (the driver would ask the proxy to CONNECT): a name
+// pointed at this server later fails its certificate check instead. "" for
+// both keeps the logs on the server, and the log says why.
+//
+// The 127.0.0.1 address is the one Toft gives (ShipTo refuses a person's).
+// An agent server's agent ships the logs and checks as it dials.
+func (s *Service) lokiChecked(ctx context.Context, input TriggerInput, orch Orchestrator, appendLog func(string)) (addr, pin string) {
+	addr = input.LokiURL
+	if addr == "" || input.Server != nil && input.Server.Connection == server.ConnectionAgent {
+		return addr, ""
+	}
+	stay := func(why string) (string, string) {
+		appendLog("→ Logs stay on this server: Loki's address, " + addr + ", " + why)
+		return "", ""
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return stay("can't be read")
+	}
+	if u.Hostname() == "127.0.0.1" {
+		return addr, ""
+	}
+	// What it is checked against is read first: unread, nothing a person
+	// set passes, an https name the panel can't resolve included.
+	var subnets []netip.Prefix
+	l, ok := orch.(DockerSubnetLister)
+	if ok {
+		subnets, err = l.DockerSubnets(ctx)
+	}
+	if !ok || err != nil {
+		s.log.Warn("list the server's Docker networks", zap.String("service_id", input.ServiceID), zap.Error(err))
+		return stay("couldn't be checked against this server's Docker networks")
+	}
+	err = errors.New("no reader of a server's own addresses")
+	var own []netip.Addr
+	if s.hostAddrs != nil {
+		own, err = s.hostAddrs.HostAddrs(ctx, input.Server)
+	}
+	if err == nil && len(own) == 0 {
+		err = errors.New("none listed") // a server has an address
+	}
+	if err != nil {
+		s.log.Warn("list the server's own addresses", zap.String("service_id", input.ServiceID), zap.Error(err))
+		return stay("couldn't be checked against this server's own addresses")
+	}
+	host := u.Hostname()
+	ip, err := netip.ParseAddr(host)
+	named := err != nil
+	ips := []netip.Addr{ip}
+	if named {
+		lookup := s.lookupIP
+		if lookup == nil {
+			lookup = net.DefaultResolver.LookupNetIP
+		}
+		if ips, err = lookup(ctx, "ip", host); err != nil || len(ips) == 0 {
+			if u.Scheme == "https" {
+				return addr, "" // the driver resolves it, and checks its certificate
+			}
+			return stay("doesn't resolve from the panel, which checks where it leads before Docker's log driver gets it")
+		}
+	}
+	if input.Server != nil {
+		// Behind a 1:1 NAT its public address is on no interface.
+		if a, err := netip.ParseAddr(strings.TrimSpace(input.Server.IPAddress)); err == nil {
+			own = append(own, a.Unmap())
+		}
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	for i, ip := range ips {
+		ip = ip.Unmap().WithZone("") // a zone names the same address, and matches no list
+		ips[i] = ip
+		if netcheck.IsLocal(ip) || slices.ContainsFunc(subnets, func(p netip.Prefix) bool { return p.Contains(ip) }) {
+			return stay("leads to this server or one of its containers (" + ip.String() + "), where only the Loki Toft wires is reached")
+		}
+		// Ports 80 and 443 are Traefik's, which routes by name to the
+		// workspace's own services; any other port of the server is not.
+		if slices.Contains(own, ip) && port != "80" && port != "443" {
+			return stay("leads to this server (" + ip.String() + ") on port " + port + ": only its ports 80 and 443 are open to a Loki address")
+		}
+	}
+	if !named || u.Scheme != "http" {
+		return addr, ""
+	}
+	to := ips[0]
+	if i := slices.IndexFunc(ips, netip.Addr.Is4); i >= 0 {
+		to = ips[i] // a server without IPv6 still reaches it
+	}
+	appendLog("→ Logs go to Loki at " + host + ", reached at " + to.String() + " until the next deploy")
+	return addr, net.JoinHostPort(to.String(), port)
 }
 
 // IsContainerAlias reports whether a URL's host is a bare name such as
@@ -2189,6 +2329,7 @@ func (s *Service) runRollout(ctx context.Context, deploymentID string, input Tri
 		appendLog(line)
 	}
 	input.LokiURL = s.lokiFor(ctx, input, orch, appendLog)
+	input.LokiURL, input.LokiPin = s.lokiChecked(ctx, input, orch, appendLog)
 	spec := rolloutSpec(deploymentID, input, imageTag, pull)
 	if s.loopbackPorts != nil {
 		// The catalog's Loki takes its server's services' logs on a
@@ -2243,6 +2384,7 @@ func rolloutSpec(deploymentID string, input TriggerInput, imageTag string, pull 
 			MemoryBytes: memory,
 			Volumes:     volumes,
 			LokiURL:     input.LokiURL,
+			LokiPin:     input.LokiPin,
 			BasicAuth:   rollout.BasicAuth{User: input.AccessControl.BasicAuthUser, Password: input.AccessControl.BasicAuthPassword},
 			Security:    input.security,
 			Check:       input.check,

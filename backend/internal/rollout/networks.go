@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -701,4 +702,43 @@ func PrepareNetworks(ctx context.Context, dc *client.Client, cfg NetConfig, plan
 // and returns how many it joined.
 func AttachProxy(ctx context.Context, dc *client.Client, cfg NetConfig) (int, error) {
 	return newNetOps(dc, cfg, false, nil).attachProxyToManaged(ctx)
+}
+
+// Subnets are the subnets of every Docker network on dc's host and the
+// address pools its Docker is set to take the next ones from: the
+// addresses only that host's containers have, or will have. A Docker with
+// no pool set takes them from most of the private ranges; those aren't
+// named, a private network's own hosts live there too.
+func Subnets(ctx context.Context, dc *client.Client) ([]netip.Prefix, error) {
+	nets, err := dc.NetworkList(ctx, network.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("NetworkList: %w", err)
+	}
+	info, err := dc.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Info: %w", err)
+	}
+	// One that can't be read is an error, never one fewer: an address is
+	// checked against this list.
+	var out []netip.Prefix
+	for _, p := range info.DefaultAddressPools {
+		pool, err := netip.ParsePrefix(p.Base)
+		if err != nil {
+			return nil, fmt.Errorf("address pool %q: %w", p.Base, err)
+		}
+		out = append(out, pool)
+	}
+	for _, nw := range nets {
+		for _, c := range nw.IPAM.Config {
+			if c.Subnet == "" {
+				continue
+			}
+			p, err := netip.ParsePrefix(c.Subnet)
+			if err != nil {
+				return nil, fmt.Errorf("network %s's subnet %q: %w", nw.Name, c.Subnet, err)
+			}
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

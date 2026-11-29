@@ -41,6 +41,10 @@ const (
 // agent would drop it and keep the image's.
 // CapBuilder: its compose ups build on Toft's builder and run with
 // --no-build, never with compose's own build.
+// CapLokiChecked: it checks every Loki address it dials
+// (DesiredService.Loki), so a person-set one can't lead it to its own
+// server. The panel sends an agent without it only Toft's own
+// (http://127.0.0.1:) addresses.
 const (
 	CapRollout        = "rollout"
 	CapDesired        = "desired"
@@ -51,6 +55,7 @@ const (
 	CapHostUpdate     = "host-update"
 	CapContainerCheck = "container-check"
 	CapBuilder        = "builder"
+	CapLokiChecked    = "loki-checked"
 )
 
 // The DNS relay (D-115): gVisor's own network stack can't reach Docker's DNS

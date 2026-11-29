@@ -15,6 +15,8 @@ func TestShipTo(t *testing.T) {
 	}{
 		{"an address set", LokiTarget{URL: "https://logs.example.com", ServerID: "srv-1", Port: 39100}, "srv-2", "app", "https://logs.example.com"},
 		{"a container alias", LokiTarget{URL: "http://loki:3100"}, "srv-1", "app", ""},
+		{"this server, saved before it was refused", LokiTarget{URL: "http://[::ffff:0.0.0.0]:39101"}, "srv-1", "app", ""},
+		{"this server, saved before it was refused, Loki here", LokiTarget{URL: "http://[::ffff:127.0.0.1]:39101", ServiceID: "loki", ServerID: "srv-1", Port: 39100}, "srv-1", "app", "http://127.0.0.1:39100"},
 		{"an alias from before D-48, Loki here", LokiTarget{URL: "http://loki:3100", ServiceID: "loki", ServerID: "srv-1", Port: 39100}, "srv-1", "app", "http://127.0.0.1:39100"},
 		{"same server", local, "srv-1", "app", "http://127.0.0.1:39100"},
 		{"another server", local, "srv-2", "app", ""},

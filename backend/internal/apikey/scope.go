@@ -223,9 +223,11 @@ const (
 )
 
 // agentWorkspaceReads have no project in their path: the workspace's
-// projects, services and servers, server capacity, and search. The MCP tools narrow
-// what they return to the connection's projects; search must name one of
-// them (project_id) unless the connection reaches every project.
+// projects, services and servers, server capacity, and search. Their use
+// cases narrow what they return to the connection's projects (the servers
+// those projects' services run on, without other workspaces' capacity);
+// search must name one of them (project_id) unless the connection reaches
+// every project.
 var agentWorkspaceReads = map[string]bool{
 	"GET /api/v1/workspace/services":                 true,
 	"GET /api/v1/projects":                           true,

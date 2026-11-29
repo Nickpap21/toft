@@ -116,6 +116,26 @@ func (r *postgresRepository) CountSharedServicesOnServer(ctx context.Context, se
 	return n, nil
 }
 
+func (r *postgresRepository) ListServerIDsByProjects(ctx context.Context, projectIDs []string) ([]string, error) {
+	pids := make([]pgtype.UUID, 0, len(projectIDs))
+	for _, id := range projectIDs {
+		pid, err := uuid.Parse(id)
+		if err != nil {
+			return nil, fmt.Errorf("invalid project id format: %w", err)
+		}
+		pids = append(pids, pgtype.UUID{Bytes: pid, Valid: true})
+	}
+	rows, err := r.q.ListServerIDsByProjects(ctx, pids)
+	if err != nil {
+		return nil, fmt.Errorf("ListServerIDsByProjects: %w", err)
+	}
+	ids := make([]string, 0, len(rows))
+	for _, id := range rows {
+		ids = append(ids, uuid.UUID(id.Bytes).String())
+	}
+	return ids, nil
+}
+
 func (r *postgresRepository) ListSharedWithOrg(ctx context.Context, orgID string) ([]SharedServer, error) {
 	oid, err := uuid.Parse(orgID)
 	if err != nil {

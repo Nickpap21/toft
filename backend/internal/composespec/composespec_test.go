@@ -114,6 +114,9 @@ func TestValidate_OneCasePerRule(t *testing.T) {
 		{"volume cifs share", "volumes: [\"share:/data\"]", "volumes:\n  share:\n    driver: local\n    driver_opts: {type: cifs, o: \"addr=10.0.0.5\", device: \"//10.0.0.5/data\"}", composespec.RuleVolumeDriver, "volumes.share.driver_opts.type"},
 		{"volume nfs as a bind is also a share", "volumes: [\"n:/host\"]", "volumes:\n  n:\n    driver_opts: {type: nfs, device: /etc, o: \"rw,rbind\"}", composespec.RuleVolumeDriver, "volumes.n.driver_opts.type"},
 		{"volume plugin", "volumes: [\"p:/data\"]", "volumes:\n  p:\n    driver: rexray/ebs", composespec.RuleVolumeDriver, "volumes.p.driver"},
+		{"log driver loki", "logging: {driver: loki, options: {loki-url: \"http://127.0.0.1:39101/loki/api/v1/push\"}}", "", composespec.RuleLogDriver, "services.app.logging.driver"},
+		{"log options for the server's default driver", "logging: {options: {max-size: 10m, syslog-address: \"tcp://10.0.0.5:514\"}}", "", composespec.RuleLogDriver, "services.app.logging.options"},
+		{"log driver syslog", "logging: {driver: syslog, options: {syslog-address: \"tcp://10.0.0.5:514\"}}", "", composespec.RuleLogDriver, "services.app.logging.driver"},
 		{"external volume", "volumes: [\"pg:/data\"]", "volumes:\n  pg:\n    external: true\n    name: paas-postgres-data", composespec.RuleExternalVolume, "volumes.pg.external"},
 		{"volume explicit name", "volumes: [\"pg:/data\"]", "volumes:\n  pg:\n    name: control-panel-paas_postgres_data", composespec.RuleExternalVolume, "volumes.pg.name"},
 		{"secret file outside", "secrets: [creds]", "secrets:\n  creds:\n    file: /etc/shadow", composespec.RuleHostBindMount, "secrets.creds.file"},
@@ -169,6 +172,28 @@ func TestValidate_VolumeDriverValueIsTheWholeSource(t *testing.T) {
 	vs = validateInline(t, "services:\n  app:\n    image: alpine\n    volumes: [\"disk:/data\"]\nvolumes:\n  disk:\n    driver_opts: {type: ext4, device: /dev/sdb1}\n", nil)
 	require.Len(t, vs, 1)
 	assert.Equal(t, `local {"device":"/dev/sdb1","type":"ext4"}`, vs[0].Value)
+}
+
+// The exception for a log driver is pinned to the driver and its options:
+// another address is another value, which an operator grants again.
+func TestValidate_LogDriverValueIsTheDriverAndItsOptions(t *testing.T) {
+	vs := validateInline(t, "services:\n  app:\n    image: alpine\n    logging: {driver: syslog, options: {syslog-address: \"tcp://10.0.0.5:514\", tag: app}}\n", nil)
+	require.Len(t, vs, 1)
+	assert.Equal(t, `syslog {"syslog-address":"tcp://10.0.0.5:514","tag":"app"}`, vs[0].Value)
+}
+
+func TestValidate_LogDriversThatStayOnTheServerAreFine(t *testing.T) {
+	for _, logging := range []string{
+		"",
+		"logging: {driver: json-file, options: {max-size: 10m, max-file: \"3\"}}",
+		"logging: {driver: local}",
+		"logging: {driver: none}",
+		"logging: {options: {max-size: 10m, max-file: \"3\", compress: \"true\", tag: app, mode: non-blocking, max-buffer-size: 4m}}",
+	} {
+		t.Run(logging, func(t *testing.T) {
+			assert.Empty(t, validateInline(t, "services:\n  app:\n    image: alpine\n    "+logging+"\n", nil))
+		})
+	}
 }
 
 func TestValidate_PrivilegedFalseIsFine(t *testing.T) {

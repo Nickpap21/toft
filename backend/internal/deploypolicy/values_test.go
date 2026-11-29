@@ -106,6 +106,29 @@ func TestException_PinsValues(t *testing.T) {
 	}
 }
 
+// A grant of log_driver covers the driver and options it approved: the same
+// driver sending to another address is refused until granted again.
+func TestException_LogDriverIsPinnedToItsOptions(t *testing.T) {
+	repo := newFakeRepo()
+	logging := func(addr string) string {
+		return "services:\n  a:\n    image: x\n    logging: {driver: syslog, options: {syslog-address: \"" + addr + "\"}}\n"
+	}
+	repo.services["s1"] = &deploypolicy.StoredService{ID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: logging("tcp://10.0.0.5:514")}
+	svc := deploypolicy.NewService(repo, deploypolicy.ModeEnforce, nil).WithOperatorChecker(fakeOperators{"op": true})
+	_, err := svc.GrantException(context.Background(), "op", "s1", []string{"log_driver"}, "logs", digestOf(t, svc, "s1"), "v")
+	require.NoError(t, err)
+	deploy := func(addr string) deploypolicy.Decision {
+		return svc.CheckDeploy(context.Background(), deploypolicy.DeployCheck{
+			ServiceID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: logging(addr)})
+	}
+	assert.False(t, deploy("tcp://10.0.0.5:514").Blocked)
+	d := deploy("tcp://127.0.0.1:39101")
+	assert.True(t, d.Blocked)
+	require.Len(t, d.Violations, 1)
+	assert.Equal(t, composespec.RuleLogDriver, d.Violations[0].Rule)
+	assert.Equal(t, deploypolicy.StatePending, d.Violations[0].State)
+}
+
 // An exception from before v0.25.0 has no values and still covers its
 // rules at any value until it is granted again.
 func TestException_LegacyCoversAnyValue(t *testing.T) {

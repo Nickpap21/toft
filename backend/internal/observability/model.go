@@ -62,12 +62,13 @@ type LokiTarget struct {
 // sends its logs: the address set, else the catalog Loki's 127.0.0.1 port
 // when both run on one server. A container alias counts as no address: it
 // resolves only inside containers, never for a host's shipper, and rows
-// from before D-48 still hold one. "" keeps the logs on the server: no
+// from before D-48 still hold one. So does an address of the server itself
+// (isLoopback), which only Toft gives. "" keeps the logs on the server: no
 // Loki, Loki on another server, or Loki itself, whose own logs stay local
 // rather than loop through it.
 func (t LokiTarget) ShipTo(serverID, serviceID string) string {
 	switch {
-	case t.URL != "" && !IsContainerAlias(t.URL):
+	case t.URL != "" && !IsContainerAlias(t.URL) && !isLoopback(t.URL):
 		return t.URL
 	case t.Port != 0 && t.ServerID == serverID && t.ServiceID != serviceID:
 		return fmt.Sprintf("http://127.0.0.1:%d", t.Port)

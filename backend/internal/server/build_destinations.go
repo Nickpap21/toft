@@ -230,6 +230,48 @@ func readHostNetworks(sc shell) (hostNetworks, error) {
 	return h, nil
 }
 
+// hostAddrsCmd lists every address of the host's interfaces, IPv6 too
+// (hostNetworksScript reads IPv4 alone, for the firewall's list).
+const hostAddrsCmd = `ip -o addr show scope global 2>/dev/null`
+
+// HostAddrs are the addresses of the interfaces of srv's host (nil: the
+// panel's), a Docker bridge's gateway among them. A host no shell reaches
+// (the panel's without its host helper), or one that lists none, hasn't
+// answered: an empty list would refuse nothing.
+func (s *Service) HostAddrs(ctx context.Context, srv *Server) ([]netip.Addr, error) {
+	var sc shell
+	switch {
+	case srv != nil:
+		sc = shellFor(ctx, s.SSH(srv))
+	case s.dests != nil:
+		sc = s.dests.panel.PanelHostShell(ctx)
+	}
+	if sc == nil {
+		return nil, errors.New("read the host's addresses: no shell reaches the panel's host")
+	}
+	var own []netip.Addr
+	out, err := sc.Exec(hostAddrsCmd)
+	if err != nil {
+		return nil, fmt.Errorf("read the host's addresses: %w", err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line) // 2: eth0 inet 10.0.0.5/24 …
+		if len(f) < 4 {
+			continue
+		}
+		text, _, _ := strings.Cut(f[3], "/")
+		a, err := netip.ParseAddr(text)
+		if err != nil {
+			return nil, fmt.Errorf("read the host's addresses: %q: %w", line, err)
+		}
+		own = append(own, a.Unmap())
+	}
+	if len(own) == 0 {
+		return nil, errors.New("read the host's addresses: none listed")
+	}
+	return own, nil
+}
+
 // refuses says why p can't be opened to this host's builds, nil when it
 // can. panel are the panel host's own addresses; panelHost says this host
 // is the panel's.

@@ -2,6 +2,7 @@ package rollout
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -315,4 +316,36 @@ func TestCollectGarbageKeepsNewNetworksAndStoppedMembers(t *testing.T) {
 	o := ops(f, false)
 	require.NoError(t, o.collectGarbage(context.Background(), nil))
 	assert.Empty(t, f.RecordedOps())
+}
+
+// Subnets names the networks Docker has and the address pools it is set to
+// take the next ones from: an address there may be a container's tomorrow.
+func TestSubnetsNameNetworksAndSetAddressPools(t *testing.T) {
+	f := fakedocker.New(t)
+	f.AddNetwork("paas-env-1", nil).Subnet = "10.203.4.0/24"
+	f.AddNetwork("v6", nil).Subnet = "fd00:1::/64"
+	f.AddNetwork("host", nil)
+	got, err := Subnets(context.Background(), f.Client())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []netip.Prefix{netip.MustParsePrefix("10.203.4.0/24"), netip.MustParsePrefix("fd00:1::/64")}, got, "no pool set: Docker's built-in ranges aren't named")
+
+	f.AddressPools = []string{"10.203.0.0/16"}
+	got, err = Subnets(context.Background(), f.Client())
+	require.NoError(t, err)
+	assert.Contains(t, got, netip.MustParsePrefix("10.203.0.0/16"))
+	assert.Contains(t, got, netip.MustParsePrefix("fd00:1::/64"))
+}
+
+// A subnet or a pool that can't be read is an error, never one network
+// fewer: what checks an address against the list would let it through.
+func TestSubnetsRefusesWhatItCantRead(t *testing.T) {
+	f := fakedocker.New(t)
+	f.AddNetwork("odd", nil).Subnet = "172.22.0.0/016"
+	_, err := Subnets(context.Background(), f.Client())
+	assert.ErrorContains(t, err, "172.22.0.0/016")
+
+	f = fakedocker.New(t)
+	f.AddressPools = []string{"10.203.0.0"}
+	_, err = Subnets(context.Background(), f.Client())
+	assert.ErrorContains(t, err, "10.203.0.0")
 }

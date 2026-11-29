@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Shared servers (private/specs/2026-10-12-shared-servers-design.md):
@@ -131,9 +132,18 @@ func (s *Service) Unshare(ctx context.Context, ownerOrgID, serverID, targetOrgID
 	return nil
 }
 
-// ListSharedWithOrg returns the servers other workspaces share with orgID.
-func (s *Service) ListSharedWithOrg(ctx context.Context, orgID string) ([]SharedServer, error) {
-	return s.repo.ListSharedWithOrg(ctx, orgID)
+// ListSharedWithOrg returns the servers other workspaces share with orgID,
+// only those projectIDs' services run on unless it is nil.
+func (s *Service) ListSharedWithOrg(ctx context.Context, orgID string, projectIDs []string) ([]SharedServer, error) {
+	shared, err := s.repo.ListSharedWithOrg(ctx, orgID)
+	if err != nil || projectIDs == nil {
+		return shared, err
+	}
+	ids, err := s.repo.ListServerIDsByProjects(ctx, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(shared, func(v SharedServer) bool { return !slices.Contains(ids, v.ID) }), nil
 }
 
 // GetCapacitySummaryFor is the capacity orgID has on a server: a sharing

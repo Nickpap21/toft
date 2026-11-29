@@ -238,3 +238,11 @@ func TestAgentAnnouncesTheContainerCheck(t *testing.T) {
 		t.Fatalf("caps %q leave out %s", (&rollouts{}).caps(), agentproto.CapContainerCheck)
 	}
 }
+
+// The agent says it checks every Loki address it dials, so the panel
+// sends it a person-set one (an agent that doesn't gets Toft's own only).
+func TestAgentAnnouncesTheLokiCheck(t *testing.T) {
+	if !slices.Contains(strings.Fields((&rollouts{}).caps()), agentproto.CapLokiChecked) {
+		t.Fatalf("caps %q leave out %s", (&rollouts{}).caps(), agentproto.CapLokiChecked)
+	}
+}

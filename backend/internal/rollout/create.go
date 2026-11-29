@@ -35,6 +35,9 @@ type Slot struct {
 	MemoryBytes int64
 	Volumes     []Volume
 	LokiURL     string
+	// LokiPin is the host:port the Loki driver connects to for LokiURL, as
+	// its proxy; "" lets it resolve LokiURL itself.
+	LokiPin string
 	// Loopback publishes the slot's port on 127.0.0.1 of its host, and on
 	// no other address: the catalog Loki's, for that server's log shippers
 	// (D-148). The zero value publishes nothing, as for every other service.
@@ -304,7 +307,7 @@ func runContainerWithName(ctx context.Context, dc *client.Client, cfg NetConfig,
 	hostConfig.PidsLimit = &pids
 	hostConfig.CgroupParent = cfg.AppsSlice // "" outside the panel's server
 	applyResourceLimits(hostConfig, s.CPUCores, s.MemoryBytes)
-	hostConfig.LogConfig = logConfig(cfg.LocalLogs, s.LokiURL, containerName, serviceID)
+	hostConfig.LogConfig = logConfig(cfg.LocalLogs, s.LokiURL, s.LokiPin, containerName, serviceID)
 
 	var netConfig *network.NetworkingConfig
 	if plan.Alias != "" || !plan.Legacy {
@@ -375,13 +378,14 @@ func LocalLogConfig() container.LogConfig {
 // logConfig is a slot's log driver: the local one on an agent server
 // (local), whose agent ships the lines; elsewhere, with a Loki URL, the
 // Loki plugin (ensureLokiDriver installs it at provisioning), with the
-// labels the agent ships with too; else Docker's default.
-func logConfig(local bool, lokiURL, containerName, serviceID string) container.LogConfig {
+// labels the agent ships with too, connecting to lokiPin when one is set;
+// else Docker's default.
+func logConfig(local bool, lokiURL, lokiPin, containerName, serviceID string) container.LogConfig {
 	switch {
 	case local:
 		return LocalLogConfig()
 	case lokiURL != "":
-		return container.LogConfig{
+		lc := container.LogConfig{
 			Type: "loki",
 			Config: map[string]string{
 				"loki-url":             lokiURL + "/loki/api/v1/push",
@@ -397,6 +401,13 @@ func logConfig(local bool, lokiURL, containerName, serviceID string) container.L
 				"max-buffer-size": "4m",
 			},
 		}
+		if lokiPin != "" {
+			// The driver connects to its proxy and to nothing else, and
+			// still names the Loki in the request: the address the panel
+			// checked is the one reached, without a second lookup.
+			lc.Config["loki-proxy-url"] = "http://" + lokiPin
+		}
+		return lc
 	}
 	return container.LogConfig{}
 }

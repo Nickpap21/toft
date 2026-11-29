@@ -78,7 +78,7 @@ func (m *rollouts) caps() string {
 	if m == nil {
 		return ""
 	}
-	caps := agentproto.CapRollout + " " + agentproto.CapDesired + " " + agentproto.CapRoutes + " " + agentproto.CapMetrics + " " + agentproto.CapDeadline + " " + agentproto.CapContainerCheck + " " + agentproto.CapBuilder
+	caps := agentproto.CapRollout + " " + agentproto.CapDesired + " " + agentproto.CapRoutes + " " + agentproto.CapMetrics + " " + agentproto.CapDeadline + " " + agentproto.CapContainerCheck + " " + agentproto.CapBuilder + " " + agentproto.CapLokiChecked
 	if m.dns {
 		caps += " " + agentproto.CapDNS
 	}

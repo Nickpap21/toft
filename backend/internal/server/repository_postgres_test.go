@@ -356,3 +356,50 @@ func TestCapabilitiesAddressPools(t *testing.T) {
 	require.NotEmpty(t, got.AddressPools)
 	require.Equal(t, many[:len(got.AddressPools)], got.AddressPools)
 }
+
+// The servers a project's services run on: a service of the project's own
+// (project_id), one of its environment's, never the panel's own server
+// (no server_id), each server once, and not a server with only another
+// project's services.
+func TestListServerIDsByProjects(t *testing.T) {
+	db := testdb.New(t)
+	repo := server.NewPostgresRepository(db, crypto.NewKeys(encryptionKey, ""))
+	ctx := context.Background()
+	row := func(q string, args ...any) string {
+		var id string
+		require.NoError(t, db.QueryRow(ctx, q, args...).Scan(&id))
+		return id
+	}
+	user := row(`INSERT INTO users (email, name, password_hash) VALUES ('owner@toft.test', 'Owner', 'x') RETURNING id::text`)
+	org := row(`INSERT INTO organizations (name) VALUES ('Acme') RETURNING id::text`)
+	projectA := row(`INSERT INTO projects (org_id, user_id, name) VALUES ($1, $2, 'a') RETURNING id::text`, org, user)
+	projectB := row(`INSERT INTO projects (org_id, user_id, name) VALUES ($1, $2, 'b') RETURNING id::text`, org, user)
+	envA := row(`INSERT INTO environments (project_id, name) VALUES ($1, 'production') RETURNING id::text`, projectA)
+	envB := row(`INSERT INTO environments (project_id, name) VALUES ($1, 'production') RETURNING id::text`, projectB)
+	byProject := insertServer(t, db, user, "by-project", "k")
+	byEnvironment := insertServer(t, db, user, "by-environment", "k")
+	otherOnly := insertServer(t, db, user, "other-only", "k")
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO services (scope, project_id, name, server_id) VALUES ('project', $1, 'cache', $2)`, []any{projectB, byProject}},
+		{`INSERT INTO services (environment_id, name, server_id) VALUES ($1, 'web', $2)`, []any{envB, byEnvironment}},
+		{`INSERT INTO services (environment_id, name, server_id) VALUES ($1, 'worker', $2)`, []any{envB, byEnvironment}},
+		{`INSERT INTO services (environment_id, name) VALUES ($1, 'on-the-panel')`, []any{envB}},
+		{`INSERT INTO services (environment_id, name, server_id) VALUES ($1, 'web', $2)`, []any{envA, otherOnly}},
+	} {
+		_, err := db.Exec(ctx, q.sql, q.args...)
+		require.NoError(t, err)
+	}
+
+	got, err := repo.ListServerIDsByProjects(ctx, []string{projectB})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{byProject, byEnvironment}, got)
+	got, err = repo.ListServerIDsByProjects(ctx, []string{projectA})
+	require.NoError(t, err)
+	require.Equal(t, []string{otherOnly}, got)
+	got, err = repo.ListServerIDsByProjects(ctx, []string{})
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

@@ -71,6 +71,8 @@ type Repository interface {
 	DeleteShare(ctx context.Context, serverID, orgID string) (bool, error)
 	// ListSharedWithOrg returns the servers other workspaces share with orgID.
 	ListSharedWithOrg(ctx context.Context, orgID string) ([]SharedServer, error)
+	// ListServerIDsByProjects returns the servers the projects' services run on.
+	ListServerIDsByProjects(ctx context.Context, projectIDs []string) ([]string, error)
 	// CountOrgServicesOnServer counts a workspace's services on a server.
 	CountOrgServicesOnServer(ctx context.Context, serverID, orgID string) (int64, error)
 	// CountServicesOnServer counts every service assigned to a server.

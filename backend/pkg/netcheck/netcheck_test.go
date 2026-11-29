@@ -45,3 +45,24 @@ func TestPublicOnlyClientRefusesLoopbackAtDial(t *testing.T) {
 		t.Fatalf("got %v, want ErrPrivateAddress", err)
 	}
 }
+
+// An address of the machine itself or its link is local however it is
+// written; one on a private network or the internet is not.
+func TestIsLocal(t *testing.T) {
+	for _, a := range []string{"127.0.0.1", "127.8.0.1", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "::ffff:0.0.0.0",
+		"169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "fe80::1%eth0", "224.0.0.1", "ff02::1",
+		"fd00:ec2::254", "fd00:ec2::254%eth0"} { // AWS's IPv6 metadata address
+
+		if !IsLocal(netip.MustParseAddr(a)) {
+			t.Errorf("%s is not local", a)
+		}
+	}
+	for _, a := range []string{"10.0.0.5", "192.168.1.9", "100.64.0.1", "203.0.113.7", "2001:db8::1", "::ffff:10.0.0.5"} {
+		if IsLocal(netip.MustParseAddr(a)) {
+			t.Errorf("%s is local", a)
+		}
+	}
+	if !IsLocal(netip.Addr{}) {
+		t.Error("no address is not local")
+	}
+}

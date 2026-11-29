@@ -45,6 +45,19 @@ func IsPublic(ip netip.Addr) bool {
 	return true
 }
 
+// awsMetadataV6 is AWS's instance metadata address over IPv6: a unique-local
+// address, so not link-local, but the machine's own all the same.
+var awsMetadataV6 = netip.MustParseAddr("fd00:ec2::254")
+
+// IsLocal reports whether ip is the machine that dials it, or on its own
+// link: loopback, unspecified, link-local or multicast, an IPv4 address
+// written inside an IPv6 one (::ffff:0.0.0.0) included, and AWS's IPv6
+// metadata address. A private network's address is not local.
+func IsLocal(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsValid() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.WithZone("") == awsMetadataV6
+}
+
 // CheckHost refuses host when it is a literal address that is not public.
 // A hostname passes here and is checked when the client connects.
 func CheckHost(host string) error {

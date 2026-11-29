@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -360,4 +361,23 @@ func parseDF(out string) []service.DiskUsage {
 		usage = append(usage, service.DiskUsage{Mount: mount, UsedPercent: pct})
 	}
 	return usage
+}
+
+var (
+	_ deployment.DockerSubnetLister = (*LocalOrchestrator)(nil)
+	_ deployment.DockerSubnetLister = (*RemoteOrchestrator)(nil)
+)
+
+// DockerSubnets are the subnets of the server's Docker networks.
+func (o *RemoteOrchestrator) DockerSubnets(ctx context.Context) ([]netip.Prefix, error) {
+	dc, err := o.host.DockerClient()
+	if err != nil {
+		return nil, fmt.Errorf("docker client: %w", err)
+	}
+	return rollout.Subnets(ctx, dc)
+}
+
+// DockerSubnets are the subnets of the local Docker's networks.
+func (o *LocalOrchestrator) DockerSubnets(ctx context.Context) ([]netip.Prefix, error) {
+	return rollout.Subnets(ctx, o.dockerClient)
 }

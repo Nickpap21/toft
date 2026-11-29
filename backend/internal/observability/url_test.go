@@ -32,9 +32,12 @@ func TestUpsertLokiRefusesAContainerAlias(t *testing.T) {
 }
 
 // A loopback address is refused: on a shared server it would be another
-// workspace's catalog Loki (D-148).
+// workspace's catalog Loki (D-148). So is one written inside an IPv6
+// address, and the link's own (a cloud's metadata).
 func TestUpsertLokiRefusesLoopback(t *testing.T) {
-	for _, u := range []string{"http://127.0.0.1:39100", "http://localhost:3100", "http://[::1]:3100", "http://0.0.0.0:3100", "http://127.8.0.1"} {
+	for _, u := range []string{"http://127.0.0.1:39100", "http://localhost:3100", "http://[::1]:3100", "http://0.0.0.0:3100", "http://127.8.0.1",
+		"http://[::ffff:0.0.0.0]:39100", "http://[::ffff:127.0.0.1]:39100", "http://[::]:3100", "http://169.254.169.254", "http://[fe80::1]:3100",
+		"http://LOCALHOST:3100", "http://localhost.:3100", "http://loki.Localhost:3100"} {
 		if _, err := (&Service{}).UpsertLoki(context.Background(), "org", "", UpsertLokiInput{ServiceID: "s", LokiURL: u}); !errors.Is(err, ErrInvalidURL) {
 			t.Errorf("%s was accepted: %v", u, err)
 		}

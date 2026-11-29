@@ -114,6 +114,10 @@ func namespacedSysctl(key string) bool {
 	return false
 }
 
+// fileLogOptions are the log options that name no destination: json-file's
+// and local's own, and the ones every driver takes.
+var fileLogOptions = []string{"max-size", "max-file", "compress", "labels", "labels-regex", "env", "env-regex", "tag", "mode", "max-buffer-size"}
+
 // allowedSecurityOpt reports whether a security_opt entry only tightens the
 // container. Everything else (seccomp, apparmor and SELinux label overrides,
 // systempaths=unconfined) can loosen it.
@@ -293,6 +297,26 @@ func (c *checker) service(s types.ServiceConfig) {
 	}
 	if s.CgroupParent != "" {
 		c.addValue(RuleCgroupParent, n, f("cgroup_parent"), s.CgroupParent, "cgroup_parent is not allowed")
+	}
+	if s.Logging != nil {
+		switch s.Logging.Driver {
+		case "":
+			// No driver named is the server's default one, which an
+			// operator may have set to one that ships logs: only options
+			// that name no destination pass.
+			for _, k := range sortedKeys(s.Logging.Options) {
+				if !slices.Contains(fileLogOptions, k) {
+					c.addValue(RuleLogDriver, n, f("logging.options"), " "+asJSON(s.Logging.Options), "log option %q with no driver named goes to the server's default log driver", k)
+					break
+				}
+			}
+		case "json-file", "local", "none":
+		default:
+			// The daemon ships the logs from the server's network: the value
+			// is the driver and every option, so a grant for one address
+			// doesn't cover another.
+			c.addValue(RuleLogDriver, n, f("logging.driver"), s.Logging.Driver+" "+asJSON(s.Logging.Options), "log driver %q sends the service's logs from the server's network", s.Logging.Driver)
+		}
 	}
 	if s.UseAPISocket {
 		c.addValue(RuleDockerSocket, n, f("use_api_socket"), "true", "use_api_socket exposes the Docker API to the container")
