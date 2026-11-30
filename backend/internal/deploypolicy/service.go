@@ -299,6 +299,11 @@ func finish(vs []Violation, secrets []string, image string, hashKey []byte) []Vi
 				vs[i].AltFingerprint = fingerprint(vs[i], nil)
 			}
 		}
+		if vs[i].Rule == composespec.RuleVolumeDriver || vs[i].Rule == composespec.RuleHostBindMount {
+			// After the fingerprint: a share is pinned with its password
+			// and shown without it, written in the file or not.
+			vs[i].Value = composespec.RedactVolumeSource(vs[i].Value, redactedSecret)
+		}
 	}
 	return redactSecrets(vs, secrets)
 }
