@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -40,6 +41,9 @@ func TestUpsertLokiRefusesLoopback(t *testing.T) {
 		"http://LOCALHOST:3100", "http://localhost.:3100", "http://loki.Localhost:3100"} {
 		if _, err := (&Service{}).UpsertLoki(context.Background(), "org", "", UpsertLokiInput{ServiceID: "s", LokiURL: u}); !errors.Is(err, ErrInvalidURL) {
 			t.Errorf("%s was accepted: %v", u, err)
+		} else if strings.Contains(err.Error(), ErrInvalidURL.Error()) {
+			// The address is a well-formed URL: the refusal says why, alone.
+			t.Errorf("%s: the refusal ends with the malformed URL's sentence: %v", u, err)
 		}
 	}
 }
