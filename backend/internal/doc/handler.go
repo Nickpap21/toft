@@ -222,12 +222,12 @@ func (h *Handler) version(c *gin.Context) {
 	if !h.inProject(c) {
 		return
 	}
-	n, err := strconv.Atoi(c.Param("version"))
+	n, err := strconv.ParseInt(c.Param("version"), 10, 32)
 	if err != nil || n <= 0 {
 		respond.Error(c, http.StatusNotFound, "not found")
 		return
 	}
-	v, err := h.svc.Version(c.Request.Context(), c.Param("projectID"), c.Param("pageID"), n)
+	v, err := h.svc.Version(c.Request.Context(), c.Param("projectID"), c.Param("pageID"), int(n))
 	if err != nil {
 		h.fail(c, "read the version", err)
 		return

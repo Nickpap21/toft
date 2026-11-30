@@ -158,12 +158,12 @@ func canWrite(c *gin.Context) bool {
 }
 
 func number(c *gin.Context) (int, bool) {
-	n, err := strconv.Atoi(c.Param("issueNumber"))
+	n, err := strconv.ParseInt(c.Param("issueNumber"), 10, 32)
 	if err != nil || n <= 0 {
 		respond.Error(c, http.StatusNotFound, "not found")
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 func (h *Handler) query(c *gin.Context) (ListQuery, bool) {
@@ -656,12 +656,12 @@ func (h *Handler) openFromFailure(c *gin.Context) {
 // ─── cycles and the Timeline (D-90) ──────────────────────────────────────────
 
 func cycleNumber(c *gin.Context) (int, bool) {
-	n, err := strconv.Atoi(c.Param("cycleNumber"))
+	n, err := strconv.ParseInt(c.Param("cycleNumber"), 10, 32)
 	if err != nil || n <= 0 {
 		respond.Error(c, http.StatusNotFound, "not found")
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 func (h *Handler) cycles(c *gin.Context) {

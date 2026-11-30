@@ -244,12 +244,12 @@ func (h *Handler) pull(c *gin.Context) (int, bool) {
 	if !h.inProject(c) {
 		return 0, false
 	}
-	n, err := strconv.Atoi(c.Param("pullNumber"))
+	n, err := strconv.ParseInt(c.Param("pullNumber"), 10, 32)
 	if err != nil || n < 1 {
 		respond.ErrorData(c, http.StatusNotFound, "no such pull request", gin.H{"code": "not_found"})
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 func (h *Handler) get(c *gin.Context) {

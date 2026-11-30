@@ -336,11 +336,11 @@ func (s *Service) parentFor(ctx context.Context, orgID, keyProject, selfID strin
 // key).
 func (s *Service) byKey(ctx context.Context, orgID, key string) (string, error) {
 	prefix, num, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(key)), "-")
-	n, err := strconv.Atoi(num)
+	n, err := strconv.ParseInt(num, 10, 32)
 	if !ok || err != nil || n <= 0 || !validKey.MatchString(prefix) {
 		return "", ErrIssueNotFound
 	}
-	return s.repo.IssueByKey(ctx, orgID, prefix, n)
+	return s.repo.IssueByKey(ctx, orgID, prefix, int(n))
 }
 
 // ─── relations ───────────────────────────────────────────────────────────────

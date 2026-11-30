@@ -221,12 +221,12 @@ func (h *Handler) page(c *gin.Context, op string, read func() ([]byte, error)) {
 }
 
 func pullNumber(c *gin.Context) (int, bool) {
-	n, err := strconv.Atoi(c.Param("pullNumber"))
+	n, err := strconv.ParseInt(c.Param("pullNumber"), 10, 32)
 	if err != nil || n <= 0 {
 		respond.Error(c, http.StatusNotFound, "not found")
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 func (h *Handler) listPulls(c *gin.Context) {
