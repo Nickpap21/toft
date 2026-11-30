@@ -2,6 +2,7 @@ package code
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/Nickpap21/toft/backend/pkg/middleware"
@@ -149,7 +150,7 @@ func (h *Handler) createWebhook(c *gin.Context) {
 		h.fail(c, "webhook", err)
 		return
 	}
-	h.auditRepo(c, "repository.webhook_created", c.Param("repositoryID"), map[string]any{"url": w.URL, "events": w.Events})
+	h.auditRepo(c, "repository.webhook_created", c.Param("repositoryID"), map[string]any{"host": hookHost(w.URL), "events": w.Events})
 	respond.JSON(c, http.StatusCreated, w)
 }
 
@@ -168,7 +169,10 @@ func (h *Handler) updateWebhook(c *gin.Context) {
 		return
 	}
 	if len(changed) > 0 {
-		changed["webhook"] = w.URL
+		if _, ok := changed["url"]; ok {
+			changed["url"] = hookHost(w.URL)
+		}
+		changed["webhook"] = hookHost(w.URL)
 		h.auditRepo(c, "repository.webhook_updated", c.Param("repositoryID"), changed)
 	}
 	respond.JSON(c, http.StatusOK, w)
@@ -183,7 +187,7 @@ func (h *Handler) deleteWebhook(c *gin.Context) {
 		h.fail(c, "webhook", err)
 		return
 	}
-	h.auditRepo(c, "repository.webhook_deleted", c.Param("repositoryID"), map[string]any{"url": w.URL})
+	h.auditRepo(c, "repository.webhook_deleted", c.Param("repositoryID"), map[string]any{"host": hookHost(w.URL)})
 	respond.NoContent(c)
 }
 
@@ -251,4 +255,16 @@ func (h *Handler) redeliver(c *gin.Context) {
 		return
 	}
 	respond.JSON(c, http.StatusAccepted, d)
+}
+
+// hookHost is what the audit log keeps of a webhook's URL: its host. The
+// audit log is every member's to read, and the URL is the owners' alone:
+// a chat's incoming-webhook URL is the key that posts to it (alerts keep
+// their channel's host only too).
+func hookHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }

@@ -292,6 +292,24 @@ func TestMonitorLookAlikeContainers(t *testing.T) {
 	assert.Equal(t, "the server was removed", (*ev)[3].Detail)
 }
 
+// The panel's own server's look-alike alert reaches every member of each
+// workspace an instance operator owns (subject control-plane): it counts
+// the containers, which may be any workspace's, and names none.
+func TestMonitorLookAlikesOnThePanelServerNameNone(t *testing.T) {
+	p := &fakeProbe{disk: map[string]int{"": 40}, lookAlikes: map[string][]string{"": {"paas-billing-0a1b2c3d-web-1", "paas-crm-1a2b3c4d-db-1"}}}
+	st, ev := &memStore{open: map[key]bool{}}, &events{}
+	m := newTestMonitor(p, st, ev)
+	m.servers = fakeServers{}
+	for range diskEvery {
+		m.tick(context.Background())
+	}
+	assert.Equal(t, []string{"lookalike_container control-plane firing"}, ev.summary())
+	detail := (*ev)[0].Detail
+	assert.Contains(t, detail, "2 containers carry")
+	assert.NotContains(t, detail, "billing")
+	assert.NotContains(t, detail, "crm")
+}
+
 func TestMonitorUnreachableServerSuspendsItsServices(t *testing.T) {
 	p := &fakeProbe{
 		targets: []service.MetricsTarget{{ID: "svc-1", Name: "api", ServerID: "srv-1"}},

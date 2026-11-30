@@ -557,9 +557,10 @@ func TestImportMirrorsAndWebhooks(t *testing.T) {
 	svc := NewService(repo, gitstore.NewClient(filepath.Join(sockDir, "g.sock")), fakeMembers{"own": {"o1": "owner"}, "dev": {"o1": "developer"}},
 		func() string { return "panel.test" }, 2222, zap.NewNop()).WithEgress(egress, crypto.NewKeys(key, "")).WithHookClient(receiver.Client())
 
+	audit := &fakeAudit{}
 	router := func(userID, role string) http.Handler {
 		g := gin.New()
-		NewHandler(svc, projectsIn{"p1": "o1"}, nil, zap.NewNop()).RegisterRoutes(g.Group("/api/v1", func(c *gin.Context) {
+		NewHandler(svc, projectsIn{"p1": "o1"}, audit, zap.NewNop()).RegisterRoutes(g.Group("/api/v1", func(c *gin.Context) {
 			c.Set("userID", userID)
 			c.Set("orgID", "o1")
 			c.Set("memberRole", role)
@@ -768,7 +769,24 @@ func TestImportMirrorsAndWebhooks(t *testing.T) {
 	if st, out := call(own, "POST", base+"/webhooks/"+id+"/secret", nil); st != http.StatusOK || len(fmt.Sprint(data(out)["secret"])) != 64 {
 		t.Errorf("rotate: %d %v", st, out)
 	}
+	if st, out := call(own, "PATCH", base+"/webhooks/"+id, map[string]any{"url": "https://ci.example.com/hooks/t0ken"}); st != http.StatusOK {
+		t.Errorf("change the URL: %d %v", st, out)
+	}
 	if st, _ := call(own, "DELETE", base+"/webhooks/"+id, nil); st != http.StatusNoContent {
 		t.Errorf("delete: %d", st)
+	}
+	// The audit log, every member's to read, keeps a webhook's host, never
+	// its URL: the owners' alone (a chat's incoming-webhook URL is its key).
+	hooks := 0
+	for _, e := range audit.entries {
+		if strings.Contains(e, "repository.webhook_") {
+			hooks++
+			if strings.Contains(e, "/hooks/") || !strings.Contains(e, `"ci.example.com"`) {
+				t.Errorf("an audit entry keeps more of the URL than its host: %s", e)
+			}
+		}
+	}
+	if hooks < 4 {
+		t.Errorf("%d webhook audit entries, want created, 2 updated and deleted: %v", hooks, audit.entries)
 	}
 }

@@ -632,7 +632,7 @@ func (m *Monitor) checkLookAlikes(ctx context.Context) {
 			continue
 		}
 		k := key{KindLookAlikeContainer, serverSubject(id)}
-		detail := lookAlikeDetail(names)
+		detail := lookAlikeDetail(id, names)
 		wasOpen := m.tracker.open[k]
 		m.apply(ctx, k, len(names) > 0, detail, "no such container is left")
 		// An open alert's detail follows the list.
@@ -650,8 +650,17 @@ func (m *Monitor) checkLookAlikes(ctx context.Context) {
 }
 
 // lookAlikeDetail names the look-alike containers, at most 5, and says what
-// to do about them.
-func lookAlikeDetail(names []string) string {
+// to do about them. The panel's own server's alert counts them instead: it
+// reaches every member of each workspace an instance operator owns, and
+// the containers there are any workspace's, named after its services.
+func lookAlikeDetail(serverID string, names []string) string {
+	if serverID == "" {
+		verb := "containers carry"
+		if len(names) == 1 {
+			verb = "container carries"
+		}
+		return fmt.Sprintf("%d %s a service's label and a compose project on the panel's server. Toft makes no such container: list them there with docker ps --filter label=paas.service_id, then remove their stacks' services or the containers", len(names), verb)
+	}
 	shown, more := names, ""
 	if len(names) > 5 {
 		shown, more = names[:5], fmt.Sprintf(" and %d more", len(names)-5)
