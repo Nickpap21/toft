@@ -636,6 +636,57 @@ func TestSecretsAreRedactedFromViolations(t *testing.T) {
 	assertClean(t, r.Services[0].Violations)
 }
 
+// A share's password written into the compose file is no secret Toft knows,
+// and the volume's whole source is the value an exception pins: it is shown
+// without the password, and pinned with it (another password is another
+// value).
+func TestAShareLiteralPasswordIsNotShown(t *testing.T) {
+	stack := func(password string) string {
+		return "services:\n  web:\n    image: nginx\n    volumes: [\"share:/data\"]\nvolumes:\n  share:\n    driver_opts:\n      type: cifs\n      device: //nas.example/share\n" +
+			"      o: 'username=u," + password + ",vers=3.0'\n"
+	}
+	svc := deploypolicy.NewService(newFakeRepo(), deploypolicy.ModeEnforce, nil)
+	check := func(password string) composespec.Violation {
+		d := svc.CheckSave(context.Background(), deploypolicy.SaveCheck{ServiceID: "s1", ServiceName: "web", SourceType: deploypolicy.SourceCompose, ComposeContent: stack(password)})
+		for _, v := range d.Violations {
+			if v.Rule == composespec.RuleVolumeDriver {
+				return v
+			}
+		}
+		t.Fatalf("no volume_driver violation for %s: %+v", password, d.Violations)
+		return composespec.Violation{}
+	}
+	// A doubled comma is the kernel's escape for one inside the password.
+	for _, password := range []string{`password=hunter2`, `pass=hunter2`, `PASSWORD=hunter2`, `password2=hunter2`, `password=hun,,ter2"x`} {
+		v := check(password)
+		text := violationText([]composespec.Violation{v}) + v.Value
+		assert.NotContains(t, text, "hunter2", password)
+		assert.NotContains(t, text, "ter2", password)
+		assert.Contains(t, v.Value, "username=u,", password)
+		assert.Contains(t, v.Value, "=[secret],vers=3.0", password)
+		assert.Contains(t, v.Value, "//nas.example/share", password)
+	}
+	// A plugin's own password option, and the password first among a host
+	// disk's options (host_bind_mount carries the same value).
+	for name, volume := range map[string]string{
+		"plugin":    "    driver: vieux/sshfs\n    driver_opts:\n      sshcmd: u@h:/p\n      password: hunter2\n",
+		"host disk": "    driver_opts:\n      type: ext4\n      device: /dev/sdb1\n      o: 'password=hunter2,ro'\n",
+	} {
+		d := svc.CheckSave(context.Background(), deploypolicy.SaveCheck{ServiceID: "s1", ServiceName: "web", SourceType: deploypolicy.SourceCompose,
+			ComposeContent: "services:\n  web:\n    image: nginx\n    volumes: [\"share:/data\"]\nvolumes:\n  share:\n" + volume})
+		values := ""
+		for _, v := range d.Violations {
+			values += v.Value + " " + v.Message + "\n"
+		}
+		assert.NotContains(t, values, "hunter2", name)
+		assert.Contains(t, values, "[secret]", name)
+	}
+	a, b := check("password=one"), check("password=two")
+	assert.Equal(t, a.Value, b.Value)
+	assert.NotEmpty(t, a.Fingerprint)
+	assert.NotEqual(t, a.Fingerprint, b.Fingerprint, "the pinned value is the share with its password")
+}
+
 func TestDeployRedactsEveryValueWhenSecretsAreUnknown(t *testing.T) {
 	svc := deploypolicy.NewService(newFakeRepo(), deploypolicy.ModeEnforce, nil).WithEnvProvider(failingEnv{})
 	d := svc.CheckDeploy(context.Background(), deploypolicy.DeployCheck{ServiceID: "s1", SourceType: deploypolicy.SourceCompose,

@@ -502,6 +502,39 @@ func volumeSource(v types.VolumeConfig) string {
 	return firstNonEmpty(v.Driver, "local") + " " + asJSON(v.DriverOpts)
 }
 
+// passwordOption is an option that holds a password: cifs's names, which
+// volume plugins use too.
+const passwordOption = `pass(?:word2?)?`
+
+// mountPassword is a share's password in a mount's options: up to the next
+// comma, where a doubled comma is the kernel's escape for one inside it.
+var (
+	mountPassword     = regexp.MustCompile(`(?i)(?:^|,)` + passwordOption + `=(?:[^,]|,,)*`)
+	passwordOptionKey = regexp.MustCompile(`(?i)^` + passwordOption + `$`)
+)
+
+// RedactVolumeSource is a volumeSource value with its passwords replaced by
+// mask, for showing: a driver option of that name (a plugin's), and one
+// among the mount options in "o". Any other value comes back as it is.
+func RedactVolumeSource(value, mask string) string {
+	driver, opts, ok := strings.Cut(value, " ")
+	var m map[string]string
+	if !ok || json.Unmarshal([]byte(opts), &m) != nil {
+		return value
+	}
+	for k, v := range m {
+		if passwordOptionKey.MatchString(k) {
+			m[k] = mask
+		} else if k == "o" {
+			m[k] = mountPassword.ReplaceAllStringFunc(v, func(opt string) string {
+				name, _, _ := strings.Cut(opt, "=")
+				return name + "=" + mask
+			})
+		}
+	}
+	return driver + " " + asJSON(m)
+}
+
 func (c *checker) volumes() {
 	for _, name := range sortedKeys(c.project.Volumes) {
 		v := c.project.Volumes[name]
