@@ -6,6 +6,74 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
+## 1.2.6 (2026-11-30)
+
+A security fix: an ID in a request's path is used in one spelling. Two
+follow-ups to 1.2.5's Loki check, and a share's password is no longer
+shown in a deploy-policy value. No migration: a failed upgrade starts
+1.2.5 again without restoring the database. Upgrade from 1.2.5.
+
+### After upgrading
+
+- **Grant again a deploy-policy exception for a volume whose compose
+  file writes a share's password.** An exception granted before the
+  upgrade keeps the password in its stored value and in that grant's
+  audit entry until it is granted again (Deploy policy, below).
+
+### Security
+
+- **An ID in a request's path is used in its usual form** (Low,
+  GHSA-p74h-rj9c-xrm5). A service's ID in a path was checked with a
+  UUID parser that also accepts other forms, among them any
+  38-character text whose middle 36 are a UUID, and handlers went on
+  with the text as sent. For a service on an added server, reading its
+  statistics or following its logs put that text, unquoted, into the
+  `docker inspect` command Toft runs there over SSH: a workspace
+  member, a viewer included, could have the server's shell read one
+  character of their choosing before and one after their own service's
+  ID. Not a command of their choosing, and no other workspace's
+  service. The same text was the key of a service's deploy turn and
+  deploy rate limit, so another spelling of one ID counted separately.
+  Every route's ID now reaches its handler in the form the parser
+  returns, and the container's name is quoted in the command. Services
+  on the panel's own server were not reached this way.
+- **The panel server's public address counts as its own in the Loki
+  check** (Low, a follow-up to GHSA-3vhq-h7xm-8cq7). Behind a 1:1 NAT
+  the panel's own server has its public address on no interface, so
+  1.2.5's check of a Loki address against the server's own addresses
+  did not know it. The check now reads `TOFT_PANEL_IP`, which the
+  installer and every upgrade record: a Loki address naming it passes
+  only on ports 80 and 443, as an added server's own addresses already
+  do (#62).
+
+### Deploy policy
+
+- **A share's password is not shown in a volume's value.** A password
+  written into the compose file itself, as a cifs `password=`, `pass=`
+  or `password2=` among a volume's mount options or as a volume
+  plugin's own `password` option, was shown in the violation, in the
+  operator's report and in an exception's stored value. It is now
+  shown as `password=[secret]`. Exceptions already granted keep
+  matching, and a share with another password still needs its own.
+  Not hidden: cifs's `sep=` option of kernels before 5.11, and the
+  `user=name%password` spelling (#64).
+
+### Fixes
+
+- A Loki address that names the server itself is refused with its own
+  message, without the malformed address's sentence after it. The
+  answer is the same 400 with the same code (#63).
+
+### Dependencies
+
+- In the backend and the agent: pgx 5.13.0, `golang.org/x/crypto`
+  0.59.0, `golang.org/x/net` 0.63.0, `golang.org/x/sync` 0.25.0,
+  `golang.org/x/sys` 0.50.0, goldmark 1.8.7 and Docker's
+  go-connections 0.8.2 (#57). The backend's image builds on a newer
+  Alpine 3.24 image (#2).
+- The docs site's dependencies are updated, and its audit runs with no
+  exception again (#60, #61). The docs site is not in a release image.
+
 ## 1.2.5 (2026-11-30)
 
 Three security fixes, all for an instance whose members, API keys or
