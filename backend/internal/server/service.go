@@ -80,6 +80,7 @@ type Service struct {
 	panelCaps     PanelCapabilities // injected via WithPanelCapabilities (D-97)
 	agents        *agentDeps        // injected via WithAgents (D-106); nil: no agents
 	cutovers      sync.Map          // server IDs whose Traefik is being switched (cutOverRoutes)
+	retries       sync.Map          // server ID → cutoverRetry, after a failed cutOverRoutes
 	firstJoins    sync.Map          // server IDs provisioning on their first join (provisionOnFirstJoin)
 	provisioning  sync.Map          // server IDs Provision runs on now
 	// App networks (package C): under isolated app networks the
@@ -340,9 +341,11 @@ func (s *Service) Provision(ctx context.Context, id, actorID string, logFn func(
 	defer s.provisioning.Delete(id)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provisionTimeout)
 	defer cancel()
-	// No routes cutover starts while it runs (cutOverRoutes).
+	// No routes cutover starts while it runs (cutOverRoutes), and the next
+	// one doesn't wait for a failure from before it (cutoverRetry).
 	s.cutovers.Store(id, true)
 	defer s.cutovers.Delete(id)
+	s.retries.Delete(id)
 
 	// The run is recorded as it goes (D-48), so the server's page shows it
 	// to whoever opens it, during the run and after. A failed write is

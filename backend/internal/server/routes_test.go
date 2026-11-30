@@ -56,6 +56,11 @@ func (h *routesHost) ExecStream(_ context.Context, cmd string, logFn func(string
 	return h.sh.ExecStream(cmd, logFn)
 }
 func (h *routesHost) Upload(context.Context, string, []byte) error { return nil }
+
+// Ensure refuses: a Provision on this host fails at its first step.
+func (h *routesHost) Ensure(context.Context, sshpool.EnsureOpts) (sshpool.ConnInfo, error) {
+	return sshpool.ConnInfo{}, errors.New("no SSH connection in this test")
+}
 func (h *routesHost) Subsystem(_ context.Context, name string, _ io.Reader) (string, error) {
 	if name != agentproto.SubsystemRoutes {
 		return "", io.EOF
@@ -238,6 +243,9 @@ func TestTraefikBefore7fRestartsSoTemporaryNamesAnswerOverHTTP(t *testing.T) {
 	require.NotNil(t, repo.runs["s1"].OK)
 	assert.False(t, *repo.runs["s1"].OK)
 	assert.Equal(t, -1, indexOf(host.sh.cmds, "docker rm -f paas-traefik"))
+	// Without the redirect and without the metrics, and no wait in the way
+	// (cutoverRetry): the failed run alone stops both restarts.
+	svc.retries.Delete("s1")
 	host = newRoutesHost(`["--providers.docker=true","` + traefikConstraintFlag + `x"]`)
 	svc.WithSSH(routesConn{host}, nil)
 	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
@@ -364,18 +372,21 @@ func TestTraefikReadingLabelsRestartsOnceToPassOverLookAlikes(t *testing.T) {
 	assert.NotContains(t, files, traefikConstraintFlag)
 }
 
-// A server whose last provisioning run failed still gets the constraint,
-// asked again on every health poll while its Traefik lacks it: the
-// protection against a look-alike doesn't wait for a person's
-// Re-provision. An adopted Traefik is never restarted.
+// A server whose last provisioning run failed still gets the constraint:
+// the protection against a look-alike doesn't wait for a person's
+// Re-provision. While the runs fail the health poll asks less often, 5
+// minutes doubling to an hour, and a run that works starts that over. A
+// new Traefik that doesn't start has the old one put back. An adopted
+// Traefik is never restarted.
 func TestTraefikWithoutTheConstraintRestartsAfterAFailedRun(t *testing.T) {
-	svc, _, _ := agentService(t)
+	svc, _, hub := agentService(t)
 	repo := svc.repo.(*fakeRepo)
 	now := time.Now()
 	ctx := context.Background()
 	repo.servers["s1"].Connection, repo.servers["s1"].ProvisionedAt = ConnectionSSH, &now
 
-	lacking := func(mounts string) *routesHost {
+	// poll is one health poll of a Traefik that lacks the constraint.
+	poll := func(mounts string, fails func(string) bool) *routesHost {
 		h := newRoutesHost("")
 		answer := h.sh.answer
 		h.sh.answer = func(cmd string) string {
@@ -387,41 +398,90 @@ func TestTraefikWithoutTheConstraintRestartsAfterAFailedRun(t *testing.T) {
 			}
 			return answer(cmd)
 		}
+		h.sh.fails = fails
+		svc.WithSSH(routesConn{h}, nil)
+		require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
 		return h
 	}
-
-	// The pull fails: the run fails again, and the next poll asks again.
-	failed := false
-	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed, Warnings: []string{warningFirewall}}}
-	for range 2 {
-		host := lacking(traefikAcmeVolume + ",")
-		host.sh.fails = func(cmd string) bool { return strings.HasPrefix(cmd, "docker pull") }
-		svc.WithSSH(routesConn{host}, nil)
-		require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
-		assert.Equal(t, 1, countOf(host.sh.cmds, "docker pull"), "asked again after a failed run")
-		assert.Equal(t, -1, indexOf(host.sh.cmds, "docker rm -f paas-traefik"), "a pull that fails leaves the running Traefik")
-		require.NotNil(t, repo.runs["s1"].OK)
-		assert.False(t, *repo.runs["s1"].OK)
+	pull := func(cmd string) bool { return strings.HasPrefix(cmd, "docker pull") }
+	// waitOver moves s1's wait to its end and returns how long it was.
+	waitOver := func() time.Duration {
+		v, ok := svc.retries.Load("s1")
+		require.True(t, ok)
+		r := v.(cutoverRetry)
+		assert.WithinDuration(t, time.Now().Add(r.wait-time.Minute), r.next, 5*time.Second)
+		svc.retries.Store("s1", cutoverRetry{wait: r.wait, next: time.Now()})
+		return r.wait
 	}
 
-	// The pull works: one restart, with the constraint.
-	host := lacking(traefikAcmeVolume + ",")
-	svc.WithSSH(routesConn{host}, nil)
-	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
+	// A person's run failed. Every pull fails: each failed run doubles the
+	// wait, and a poll inside it leaves the server alone.
+	failed := false
+	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed, Warnings: []string{warningFirewall}}}
+	var waits []time.Duration
+	for range 6 {
+		host := poll(traefikAcmeVolume+",", pull)
+		assert.Equal(t, 1, countOf(host.sh.cmds, "docker pull"), "asked again after a failed run")
+		assert.Equal(t, -1, indexOf(host.sh.cmds, "docker stop"), "a pull that fails leaves the running Traefik")
+		require.NotNil(t, repo.runs["s1"].OK)
+		assert.False(t, *repo.runs["s1"].OK)
+		record := repo.runs["s1"]
+		assert.Len(t, poll(traefikAcmeVolume+",", pull).sh.cmds, 1, "not before the wait is over")
+		assert.Same(t, record, repo.runs["s1"], "and the failed run's record stays")
+		waits = append(waits, waitOver())
+	}
+	assert.Equal(t, []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour, time.Hour}, waits)
+
+	// The new Traefik doesn't start: the old one is put back and kept.
+	host := poll(traefikAcmeVolume+",", func(cmd string) bool { return strings.HasPrefix(cmd, "docker run -d") })
+	assert.False(t, *repo.runs["s1"].OK)
+	assert.Less(t, indexOf(host.sh.cmds, "docker run -d"), indexOf(host.sh.cmds, "docker rm -f paas-traefik >/dev/null 2>&1; docker rename paas-traefik-old paas-traefik && docker start paas-traefik"))
+	assert.Equal(t, 0, countOf(host.sh.cmds, "docker rm -f paas-traefik-old"), "the old one is not removed")
+	assert.Contains(t, repo.runs["s1"].Log, "The Traefik that ran before is running again")
+	assert.Equal(t, time.Hour, waitOver())
+
+	// It starts: one restart, with the constraint, and the wait is gone.
+	host = poll(traefikAcmeVolume+",", nil)
 	run := repo.runs["s1"]
 	require.NotNil(t, run.OK)
 	assert.True(t, *run.OK, run.Log+run.Error)
 	assert.Equal(t, []string{warningFirewall}, run.Warnings, "what the failed run left out is still missing")
 	assert.Contains(t, host.sh.cmds[indexOf(host.sh.cmds, "docker run -d")], traefikConstraintFlag+rollout.LookAlikeConstraint)
 	assert.Equal(t, 1, countOf(host.sh.cmds, "docker rm -f paas-traefik"), "restarted once")
+	_, waiting := svc.retries.Load("s1")
+	assert.False(t, waiting)
+
+	// The next failure starts at 5 minutes again.
+	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed}}
+	host = poll(traefikAcmeVolume+",", pull)
+	assert.Contains(t, host.sh.cmds[0], "docker rename paas-traefik-old paas-traefik && docker start paas-traefik", "a restart that stopped halfway is undone first")
+	assert.Equal(t, 5*time.Minute, waitOver())
+
+	// A person's Provision ends the wait, whatever comes of it.
+	poll(traefikAcmeVolume+",", pull)
+	_ = svc.Provision(ctx, "s1", "u1", func(string) {})
+	_, waiting = svc.retries.Load("s1")
+	assert.False(t, waiting)
+	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed}}
 
 	// An adopted Traefik stays as it is, and so does the failed run's record.
-	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed}}
-	host = lacking("some-other-volume,")
-	svc.WithSSH(routesConn{host}, nil)
-	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
+	record := repo.runs["s1"]
+	host = poll("some-other-volume,", nil)
 	assert.Len(t, host.sh.cmds, 1, "a Traefik Toft didn't start is left as it is")
+	assert.Same(t, record, repo.runs["s1"])
+
+	// A switch to the agent's files that failed waits as the retry does:
+	// each try stops the running Traefik.
+	repo.runs = nil
+	svc.retries.Delete("s1")
+	repo.servers["s1"].Connection = ConnectionAgent
+	hub.known, hub.state = true, agenthub.State{Connected: true, Caps: []string{agentproto.CapRoutes}}
+	host = poll(traefikAcmeVolume+",", pull)
+	assert.Equal(t, 1, countOf(host.sh.cmds, "docker pull"))
 	assert.False(t, *repo.runs["s1"].OK)
+	assert.Len(t, poll(traefikAcmeVolume+",", pull).sh.cmds, 1, "not before the wait is over")
+	assert.Equal(t, 5*time.Minute, waitOver())
+	assert.Equal(t, 1, countOf(poll(traefikAcmeVolume+",", pull).sh.cmds, "docker pull"))
 }
 
 func countOf(cmds []string, prefix string) int {

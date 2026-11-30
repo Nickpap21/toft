@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,4 +257,30 @@ func TestStartTraefikRemovesTheOldAccessLog(t *testing.T) {
 	for _, c := range sc.cmds {
 		assert.NotContains(t, c, "mkdir -p /opt/paas-traefik/logs")
 	}
+}
+
+// The old Traefik is stopped, not removed, until the new one has stayed
+// up, and is started again when the new one doesn't start or exits at
+// once: a failed start never leaves a server without its Traefik.
+func TestStartTraefikPutsTheOldOneBackWhenTheNewOneFails(t *testing.T) {
+	cmd, _, err := traefikConfig("ops@example.com", nil, false)
+	require.NoError(t, err)
+	const keep, back, remove = "docker rename paas-traefik paas-traefik-old", "docker rename paas-traefik-old paas-traefik && docker start paas-traefik", "docker rm -f paas-traefik-old"
+
+	for _, failing := range []string{"docker run -d", traefikStayedUp} {
+		sc := &fakeShell{fails: func(c string) bool { return strings.HasPrefix(c, failing) }}
+		var lines []string
+		err := startTraefik(sc, cmd, nil, false, func(l string) { lines = append(lines, l) })
+		require.ErrorContains(t, err, "start Traefik", failing)
+		assert.Less(t, indexOf(sc.cmds, "docker pull"), indexOf(sc.cmds, keep), "the old one runs until the image is there")
+		assert.Less(t, indexOf(sc.cmds, failing), indexOf(sc.cmds, back), failing)
+		assert.Equal(t, 0, countOf(sc.cmds, remove), "the old one is never removed: %q", failing)
+		assert.Contains(t, lines, "The Traefik that ran before is running again")
+	}
+
+	sc := &fakeShell{}
+	require.NoError(t, startTraefik(sc, cmd, nil, false, func(string) {}))
+	removed := slices.IndexFunc(sc.cmds, func(c string) bool { return strings.HasPrefix(c, remove) })
+	assert.Less(t, indexOf(sc.cmds, traefikStayedUp), removed, "removed only once the new one stayed up")
+	assert.Equal(t, -1, indexOf(sc.cmds, back))
 }
