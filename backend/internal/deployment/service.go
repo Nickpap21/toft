@@ -741,6 +741,9 @@ type Service struct {
 	// hostAddrs reads a server's own addresses (lokiChecked); nil = they
 	// go unchecked.
 	hostAddrs HostAddrReader
+	// panelIP is TOFT_PANEL_IP, the panel's own server's public address
+	// (lokiChecked); "" = none recorded.
+	panelIP string
 
 	// buildSlots bounds how many deploys clone and build at once
 	// (WithBuildSlots); nil means no bound.
@@ -1138,8 +1141,11 @@ type HostUpdateGate interface {
 var ErrServerUpdating = errors.New("the server's Docker is updating or the server is rebooting: deploy again once that's done")
 
 // WithHostAddrs has a Loki address checked against a server's own
-// addresses.
-func (s *Service) WithHostAddrs(r HostAddrReader) { s.hostAddrs = r }
+// addresses; panelIP is the panel's own server's public one
+// (TOFT_PANEL_IP).
+func (s *Service) WithHostAddrs(r HostAddrReader, panelIP string) {
+	s.hostAddrs, s.panelIP = r, panelIP
+}
 
 // WithHostUpdates has deploys wait for a host's Docker update or reboot.
 func (s *Service) WithHostUpdates(g HostUpdateGate) { s.hostUpdates = g }
@@ -2273,11 +2279,13 @@ func (s *Service) lokiChecked(ctx context.Context, input TriggerInput, orch Orch
 			return stay("doesn't resolve from the panel, which checks where it leads before Docker's log driver gets it")
 		}
 	}
+	// Behind a 1:1 NAT its public address is on no interface.
+	public := s.panelIP
 	if input.Server != nil {
-		// Behind a 1:1 NAT its public address is on no interface.
-		if a, err := netip.ParseAddr(strings.TrimSpace(input.Server.IPAddress)); err == nil {
-			own = append(own, a.Unmap())
-		}
+		public = input.Server.IPAddress
+	}
+	if a, err := netip.ParseAddr(strings.TrimSpace(public)); err == nil {
+		own = append(own, a.Unmap())
 	}
 	port := u.Port()
 	if port == "" {

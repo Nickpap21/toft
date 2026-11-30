@@ -1010,7 +1010,7 @@ func main() {
 	serviceHandler.WithFirstDeploys(deploymentHandler)
 	deploymentSvc.WithHashKey(hashKey)
 	deploymentSvc.WithServerReader(serverSvc)
-	deploymentSvc.WithHostAddrs(serverSvc)
+	deploymentSvc.WithHostAddrs(serverSvc, cfg.PanelIP)
 	webhookHandler := webhook.NewHandler(serviceSvc, deploymentSvc, serverSvc, domainSvc, envvarSvc, environmentSvc, projectSvc,
 		webhook.NewSecrets(webhook.NewPostgresRepository(pool), keys), logger.Named("webhook.handler"))
 	webhookHandler.WithAudit(orgSvc)
