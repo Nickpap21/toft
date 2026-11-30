@@ -124,6 +124,15 @@ func TestValidate_OneCasePerRule(t *testing.T) {
 		{"env_file outside", "env_file: /app/.env", "", composespec.RuleExternalRef, "services.app.env_file[0]"},
 		{"build context absolute", "build: {context: /}", "", composespec.RuleExternalRef, "services.app.build.context"},
 		{"build context dotdot", "build: {context: ../..}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		// A remote context is fetched by BuildKit itself, outside #43's
+		// transports and without Toft's clone (weekly item 9).
+		{"build context git https", "build: {context: \"https://example.com/x.git#main\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build context git scp", "build: {context: \"git@example.com:x.git\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build context git ssh", "build: {context: \"ssh://git@example.com/x.git\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build context github", "build: {context: \"github.com/example/x\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build context tarball", "build: {context: \"http://example.com/x.tar.gz\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build additional context git", "build: {context: ., additional_contexts: {x: \"https://example.com/x.git\"}}", "", composespec.RuleExternalRef, "services.app.build.additional_contexts.x"},
+		{"build additional context image", "build: {context: ., additional_contexts: {x: \"docker-image://alpine\"}}", "", composespec.RuleExternalRef, "services.app.build.additional_contexts.x"},
 		{"build privileged", "build: {context: ., privileged: true}", "", composespec.RulePrivileged, "services.app.build.privileged"},
 		{"build entitlement", "build: {context: ., entitlements: [security.insecure]}", "", composespec.RulePrivileged, "services.app.build.entitlements[0]"},
 		{"build network host", "build: {context: ., network: host}", "", composespec.RuleNetworkModeHost, "services.app.build.network"},
