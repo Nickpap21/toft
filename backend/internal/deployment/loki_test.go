@@ -251,6 +251,19 @@ func TestLokiCheckedOwnAddresses(t *testing.T) {
 	addr, _ = s.lokiChecked(context.Background(), nat, orch, func(string) {})
 	assert.Equal(t, "https://198.51.100.7", addr)
 
+	// The panel's own server has no record: there the address is
+	// TOFT_PANEL_IP.
+	s.panelIP = "198.51.100.8"
+	panel := TriggerInput{LokiURL: "http://198.51.100.8:3100"}
+	addr, _ = s.lokiChecked(context.Background(), panel, orch, func(string) {})
+	assert.Empty(t, addr)
+	panel.LokiURL = "https://198.51.100.8"
+	addr, _ = s.lokiChecked(context.Background(), panel, orch, func(string) {})
+	assert.Equal(t, "https://198.51.100.8", addr)
+	// It is the panel's server's address, not an added server's.
+	nat.LokiURL = "http://198.51.100.8:3100"
+	addr, _ = s.lokiChecked(context.Background(), nat, orch, func(string) {})
+	assert.Equal(t, "http://198.51.100.8:3100", addr)
 }
 
 // A server whose own addresses can't be read (no shell on the panel's
