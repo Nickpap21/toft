@@ -86,7 +86,8 @@ func (s *Service) KeepTraefikCurrent(ctx context.Context, serverID string) error
 // passed over a container with a service's label and a compose project.
 // Each restart applies the whole configuration, so a server upgraded past
 // all three restarts once. Never while a provisioning run
-// is under way, nor after a failed one.
+// is under way, nor after a failed one, except for a Traefik that lacks
+// the look-alike constraint: that one is asked again on every poll.
 func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	sync := s.routesSync(ctx, srv)
 	files := sync != nil
@@ -103,6 +104,7 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	}
 	// After a failed run the redirect waits for a person's Re-provision:
 	// retrying every 5 minutes would replace that run's log each time.
+	// The look-alike constraint doesn't wait: it is a protection.
 	lastFailed := err == nil && run.OK != nil && !*run.OK
 	// This run replaces that one's record but sets up no firewall: what
 	// that one left out still is.
@@ -121,7 +123,7 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	redirectFirst := !strings.Contains(args, traefikRedirectPriority)
 	noMetrics := !strings.Contains(args, traefikMetricsEntrypoint)
 	lookAlikes := !readsFiles && !strings.Contains(args, traefikConstraintFlag)
-	stale := readsFiles == files && !lastFailed && (redirectFirst || noMetrics || lookAlikes)
+	stale := readsFiles == files && (lookAlikes || !lastFailed && (redirectFirst || noMetrics))
 	if err != nil || !switchRoutes && !stale || !strings.Contains(","+mounts, ","+traefikAcmeVolume+",") {
 		return
 	}

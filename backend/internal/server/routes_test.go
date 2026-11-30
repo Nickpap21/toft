@@ -238,10 +238,10 @@ func TestTraefikBefore7fRestartsSoTemporaryNamesAnswerOverHTTP(t *testing.T) {
 	require.NotNil(t, repo.runs["s1"].OK)
 	assert.False(t, *repo.runs["s1"].OK)
 	assert.Equal(t, -1, indexOf(host.sh.cmds, "docker rm -f paas-traefik"))
-	host = old(traefikAcmeVolume + ",")
+	host = newRoutesHost(`["--providers.docker=true","` + traefikConstraintFlag + `x"]`)
 	svc.WithSSH(routesConn{host}, nil)
 	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
-	assert.Equal(t, -1, indexOf(host.sh.cmds, "docker rm -f paas-traefik"), "not after a failed run")
+	assert.Len(t, host.sh.cmds, 1, "not after a failed run")
 
 	// Current already: nothing restarts.
 	repo.runs = nil
@@ -362,6 +362,66 @@ func TestTraefikReadingLabelsRestartsOnceToPassOverLookAlikes(t *testing.T) {
 	files, _, err := traefikConfig("", nil, true)
 	require.NoError(t, err)
 	assert.NotContains(t, files, traefikConstraintFlag)
+}
+
+// A server whose last provisioning run failed still gets the constraint,
+// asked again on every health poll while its Traefik lacks it: the
+// protection against a look-alike doesn't wait for a person's
+// Re-provision. An adopted Traefik is never restarted.
+func TestTraefikWithoutTheConstraintRestartsAfterAFailedRun(t *testing.T) {
+	svc, _, _ := agentService(t)
+	repo := svc.repo.(*fakeRepo)
+	now := time.Now()
+	ctx := context.Background()
+	repo.servers["s1"].Connection, repo.servers["s1"].ProvisionedAt = ConnectionSSH, &now
+
+	lacking := func(mounts string) *routesHost {
+		h := newRoutesHost("")
+		answer := h.sh.answer
+		h.sh.answer = func(cmd string) string {
+			switch {
+			case strings.Contains(cmd, "{{json .Args}}"):
+				return `["--providers.docker=true","` + traefikRedirectPriority + `","` + traefikMetricsEntrypoint + `"]|` + mounts
+			case strings.HasPrefix(cmd, "docker container inspect"):
+				return "a-hash-from-v1.2.3|" + mounts
+			}
+			return answer(cmd)
+		}
+		return h
+	}
+
+	// The pull fails: the run fails again, and the next poll asks again.
+	failed := false
+	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed, Warnings: []string{warningFirewall}}}
+	for range 2 {
+		host := lacking(traefikAcmeVolume + ",")
+		host.sh.fails = func(cmd string) bool { return strings.HasPrefix(cmd, "docker pull") }
+		svc.WithSSH(routesConn{host}, nil)
+		require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
+		assert.Equal(t, 1, countOf(host.sh.cmds, "docker pull"), "asked again after a failed run")
+		assert.Equal(t, -1, indexOf(host.sh.cmds, "docker rm -f paas-traefik"), "a pull that fails leaves the running Traefik")
+		require.NotNil(t, repo.runs["s1"].OK)
+		assert.False(t, *repo.runs["s1"].OK)
+	}
+
+	// The pull works: one restart, with the constraint.
+	host := lacking(traefikAcmeVolume + ",")
+	svc.WithSSH(routesConn{host}, nil)
+	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
+	run := repo.runs["s1"]
+	require.NotNil(t, run.OK)
+	assert.True(t, *run.OK, run.Log+run.Error)
+	assert.Equal(t, []string{warningFirewall}, run.Warnings, "what the failed run left out is still missing")
+	assert.Contains(t, host.sh.cmds[indexOf(host.sh.cmds, "docker run -d")], traefikConstraintFlag+rollout.LookAlikeConstraint)
+	assert.Equal(t, 1, countOf(host.sh.cmds, "docker rm -f paas-traefik"), "restarted once")
+
+	// An adopted Traefik stays as it is, and so does the failed run's record.
+	repo.runs = map[string]*ProvisionRun{"s1": {FinishedAt: &now, OK: &failed}}
+	host = lacking("some-other-volume,")
+	svc.WithSSH(routesConn{host}, nil)
+	require.NoError(t, svc.KeepTraefikCurrent(ctx, "s1"))
+	assert.Len(t, host.sh.cmds, 1, "a Traefik Toft didn't start is left as it is")
+	assert.False(t, *repo.runs["s1"].OK)
 }
 
 func countOf(cmds []string, prefix string) int {
