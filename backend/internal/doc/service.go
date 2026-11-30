@@ -334,11 +334,11 @@ func (s *Service) Versions(ctx context.Context, projectID, pageID, cursor string
 	}
 	before := 0
 	if cursor != "" {
-		n, err := strconv.Atoi(cursor)
+		n, err := strconv.ParseInt(cursor, 10, 32)
 		if err != nil || n <= 1 {
 			return nil, "", ErrBadCursor
 		}
-		before = n
+		before = int(n)
 	}
 	limit = min(max(limit, 1), 100)
 	vs, err := s.repo.Versions(ctx, pageID, before, limit+1)

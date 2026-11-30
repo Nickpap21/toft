@@ -190,11 +190,11 @@ func parseNumberCursor(c string) (int, error) {
 	if err != nil || len(b) < 2 || b[0] != 'n' {
 		return 0, ErrBadCursor
 	}
-	n, err := strconv.Atoi(string(b[1:]))
+	n, err := strconv.ParseInt(string(b[1:]), 10, 32)
 	if err != nil || n <= 0 {
 		return 0, ErrBadCursor
 	}
-	return n, nil
+	return int(n), nil
 }
 
 // ListPulls pages a repository's pull requests in one state, newest first;

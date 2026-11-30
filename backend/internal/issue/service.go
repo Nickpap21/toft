@@ -733,11 +733,11 @@ func (s *Service) List(ctx context.Context, lq ListQuery, cursor string, limit i
 	if cursor != "" {
 		at, rest, err := respond.ParseCursor(cursor)
 		rank, rid, ok := strings.Cut(rest, ":")
-		r, convErr := strconv.Atoi(rank)
+		r, convErr := strconv.ParseInt(rank, 10, 32)
 		if err != nil || !ok || convErr != nil {
 			return nil, "", ErrBadCursor
 		}
-		lq.AfterAt, lq.AfterRank, lq.AfterID = at, r, rid
+		lq.AfterAt, lq.AfterRank, lq.AfterID = at, int(r), rid
 	}
 	lq.Limit = min(max(limit, 1), 200) + 1
 	rows, err := s.repo.List(ctx, lq)

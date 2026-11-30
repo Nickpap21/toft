@@ -3,6 +3,7 @@ package issue
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -658,7 +659,7 @@ func (s *Service) cycleFor(ctx context.Context, p *Project, t TypeRef, number in
 	if t.Kind == "container" {
 		return "", ErrContainerCycle
 	}
-	if !p.Cycles || number < 0 {
+	if !p.Cycles || number < 0 || number > math.MaxInt32 {
 		return "", ErrBadCycle
 	}
 	c, err := s.repo.CycleByNumber(ctx, p.OrgID, number)
