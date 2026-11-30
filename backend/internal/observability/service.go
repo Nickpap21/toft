@@ -131,6 +131,15 @@ func (lokiAliasError) Error() string {
 }
 func (lokiAliasError) Unwrap() error { return ErrInvalidURL }
 
+// lokiOwnAddressError: Loki's address is the server's own (UpsertLoki). An
+// ErrInvalidURL with its own sentence: the URL is well formed.
+type lokiOwnAddressError struct{}
+
+func (lokiOwnAddressError) Error() string {
+	return "loki_url: an address of the server itself, such as 127.0.0.1, is the Loki on that server, which Toft wires itself"
+}
+func (lokiOwnAddressError) Unwrap() error { return ErrInvalidURL }
+
 // UpsertLoki registers a Loki service for the given scope.
 // orgID + empty projectID = org scope; orgID + projectID = project scope.
 // An empty LokiURL keeps the one set before: deploying Loki from the
@@ -146,7 +155,7 @@ func (s *Service) UpsertLoki(ctx context.Context, orgID, projectID string, input
 	if isLoopback(input.LokiURL) {
 		// 127.0.0.1 is Toft's to give: on a shared server it is another
 		// workspace's Loki (D-148).
-		return nil, fmt.Errorf("loki_url: an address of the server itself, such as 127.0.0.1, is the Loki on that server, which Toft wires itself: %w", ErrInvalidURL)
+		return nil, lokiOwnAddressError{}
 	}
 	if err := s.ownService(ctx, orgID, projectID, input.ServiceID); err != nil {
 		return nil, err
