@@ -12,6 +12,7 @@ import (
 	"github.com/Nickpap21/toft/backend/pkg/netcheck"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"golang.org/x/net/idna"
 )
 
 // ServiceChecker verifies that a service belongs to an org, and whether it
@@ -104,13 +105,18 @@ func validateURL(field, raw string) error {
 }
 
 // isLoopback reports whether a URL's host is the machine that dials it:
-// localhost or an address netcheck.IsLocal names.
+// localhost or an address netcheck.IsLocal names. The host is read as an
+// HTTP client dials it, mapped to ASCII (IDNA): １２７.０.０.１ is 127.0.0.1.
 func isLoopback(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	host := u.Hostname()
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}

@@ -73,6 +73,13 @@ func TestLokiClientRefusesANameForThisServer(t *testing.T) {
 		require.Error(t, err, host)
 		assert.Contains(t, err.Error(), "is this server", host)
 	}
+	// The transport maps a host to ASCII (IDNA) before it dials: written in
+	// fullwidth digits, 127.0.0.1 would reach the dialer as 127.0.0.1.
+	for _, host := range []string{"１２７.０.０.１", "127.0.0.１", "１２７．０．０．１"} {
+		_, err := post("http://" + host + ":" + port + "/loki/api/v1/push")
+		require.Error(t, err, host)
+		assert.Contains(t, err.Error(), "written in other characters", host)
+	}
 	assert.Zero(t, pushed, "nothing reached the loopback Loki by a name or another form of its address")
 
 	resp, err := post("http://127.0.0.1:" + port + "/loki/api/v1/push")

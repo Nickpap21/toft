@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Nickpap21/toft/backend/pkg/netcheck"
+	"golang.org/x/net/idna"
 )
 
 // lokiClient is the shipper's HTTP client. A Loki address that leads to
@@ -87,6 +89,28 @@ func lokiClient(lookup func(ctx context.Context, network, host string) ([]netip.
 		}
 		return nil, last
 	}
-	return &http.Client{Timeout: 30 * time.Second, Transport: t,
+	return &http.Client{Timeout: 30 * time.Second, Transport: asciiHost{t},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// asciiHost refuses a Loki URL whose host is an IP address written in
+// other characters: the transport maps the host to ASCII (IDNA) before it
+// dials, so http://１２７.０.０.１:39100 would reach the dialer above as
+// 127.0.0.1, the address it lets through as Toft's own. A name in other
+// characters still goes, as the xn-- name the dialer resolves and checks.
+type asciiHost struct{ http.RoundTripper }
+
+func (a asciiHost) RoundTrip(r *http.Request) (*http.Response, error) {
+	host := r.URL.Hostname()
+	for i := 0; i < len(host); i++ {
+		if host[i] < utf8.RuneSelf {
+			continue
+		}
+		ascii, err := idna.Lookup.ToASCII(host)
+		if _, ipErr := netip.ParseAddr(ascii); err != nil || ipErr == nil {
+			return nil, fmt.Errorf("Loki's address %q is an IP address written in other characters: write it in ASCII", host)
+		}
+		break
+	}
+	return a.RoundTripper.RoundTrip(r)
 }
