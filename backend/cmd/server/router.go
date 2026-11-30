@@ -115,6 +115,7 @@ func newRouter(cfg *config.Config, appLog *zap.Logger, h handlers, d routerDeps)
 	r.Use(middleware.Recoverer(appLog))
 	r.Use(middleware.RequestLogger(appLog))
 	r.Use(corsMiddleware(d.origins))
+	r.Use(middleware.CanonicalIDs())
 	// Request bodies: 1 MiB, or 4 MiB where a compose file or a config file
 	// travels (their contents are capped at 1 MiB by the API and the
 	// database; JSON escaping and the other fields take the rest).

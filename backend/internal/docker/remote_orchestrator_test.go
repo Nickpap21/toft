@@ -740,6 +740,34 @@ func TestRemoteCommandsQuoteUserInput(t *testing.T) {
 	}
 }
 
+// A service ID reaches these as its caller spelled it, and uuid.Parse also
+// reads 38 characters with anything on each side and urn:uuid:…
+// (GHSA-p74h-rj9c-xrm5): every command quotes it.
+func TestRemoteCommandsQuoteTheServiceID(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	for _, typed := range []string{";" + id + ";", ">" + id + ">", "urn:uuid:" + id} {
+		h := &fakeHost{}
+		o := newRemoteOrchestrator(h, rollout.NetConfig{}, zap.NewNop())
+		ctx := context.Background()
+
+		_, _ = o.Stats(ctx, typed, "")
+		_ = o.StreamLogs(ctx, typed, 10, "", func(string) {})
+		_, _ = o.ActiveContainer(ctx, typed, "")
+
+		cmds := h.recorded()
+		require.NotEmpty(t, cmds)
+		for _, c := range cmds {
+			// An ID has no ' of its own, so the even pieces are the
+			// ones outside quotes.
+			for i, piece := range strings.Split(c.cmd, "'") {
+				if i%2 == 0 {
+					assert.NotContains(t, piece, id, "unquoted service ID in: %s", c.cmd)
+				}
+			}
+		}
+	}
+}
+
 func TestRemoteCloneKeepsTheTokenOffTheCommandLine(t *testing.T) {
 	// The second is a token saved without a username.
 	for _, repo := range []string{"https://bot:ghp_secret@github.com/acme/app.git", "https://ghp_secret@github.com/acme/app.git"} {

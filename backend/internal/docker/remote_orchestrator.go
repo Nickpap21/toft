@@ -523,7 +523,7 @@ func remoteActiveContainerName(ctx context.Context, sc interface {
 	// Try blue/green slots by name (useful when serviceName is known; empty envName = legacy names).
 	for _, name := range []string{rollout.BlueContainerName(serviceID, serviceName, ""), rollout.GreenContainerName(serviceID, serviceName, "")} {
 		// "true" alone: running, and compose did not make it.
-		out, err := sc.Exec(ctx, fmt.Sprintf("docker inspect --format '{{.State.Running}} {{index .Config.Labels \"%s\"}}' %s 2>/dev/null", rollout.LabelComposeProject, name))
+		out, err := sc.Exec(ctx, fmt.Sprintf("docker inspect --format '{{.State.Running}} {{index .Config.Labels \"%s\"}}' %s 2>/dev/null", rollout.LabelComposeProject, shellEscape(name)))
 		if err == nil && strings.TrimSpace(out) == "true" {
 			return name
 		}
