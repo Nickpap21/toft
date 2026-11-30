@@ -6,7 +6,7 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
-## 1.2.5 (2026-11-29)
+## 1.2.5 (2026-11-30)
 
 Three security fixes, all for an instance whose members, API keys or
 agents aren't all trusted alike. A service's logs go only to Toft's own
