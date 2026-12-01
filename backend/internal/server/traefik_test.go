@@ -122,7 +122,6 @@ func TestTraefikConfigHash(t *testing.T) {
 	cmd, _, err := traefikConfig("ops@example.com", dns("s3cret"), false)
 	require.NoError(t, err)
 	assert.NotContains(t, cmd, "s3cret")
-	assert.NotContains(t, cmd, "--ping", "nothing uses ping on a remote server, and it would answer every app network")
 
 	_, _, err = traefikConfig("ops@example.com", &DNSConfig{Provider: "bad provider;", Credentials: map[string]string{"X": "y"}}, false)
 	assert.Error(t, err)
@@ -206,6 +205,15 @@ func TestTraefikMetricsAreOnTheContainersLoopbackOnly(t *testing.T) {
 		}
 		assert.Equal(t, traefikMetricsEntrypoint, "--entrypoints.metrics.address=127.0.0.1:"+hoststats.LatencyPort)
 
+		// Ping, which startTraefik waits for, answers there too and
+		// nowhere else: on Traefik's default entrypoint (:8080) it would
+		// answer every app network.
+		assert.Contains(t, cmd, "--ping=true ", "files=%v", files)
+		assert.Contains(t, cmd, "--ping.entrypoint=metrics ", "files=%v", files)
+		assert.Equal(t, 1, strings.Count(cmd, "--ping.entrypoint="), "files=%v", files)
+		assert.NotContains(t, cmd, "--ping.manualrouting")
+		assert.Contains(t, traefikAnswers, "docker exec paas-traefik wget -qO /dev/null -T 2 http://127.0.0.1:"+hoststats.LatencyPort+"/ping")
+
 		// Published: only 80, 443 and, where the agent writes the routes,
 		// the API's port on the host's loopback. Nothing on the host's
 		// network either.
@@ -259,15 +267,15 @@ func TestStartTraefikRemovesTheOldAccessLog(t *testing.T) {
 	}
 }
 
-// The old Traefik is stopped, not removed, until the new one has stayed
-// up, and is started again when the new one doesn't start or exits at
-// once: a failed start never leaves a server without its Traefik.
+// The old Traefik is stopped, not removed, until the new one answers its
+// ping, and is started again when the new one doesn't start, exits or
+// never answers: a failed start never leaves a server without its Traefik.
 func TestStartTraefikPutsTheOldOneBackWhenTheNewOneFails(t *testing.T) {
 	cmd, _, err := traefikConfig("ops@example.com", nil, false)
 	require.NoError(t, err)
 	const keep, back, remove = "docker rename paas-traefik paas-traefik-old", "docker rename paas-traefik-old paas-traefik && docker start paas-traefik", "docker rm -f paas-traefik-old"
 
-	for _, failing := range []string{"docker run -d", traefikStayedUp} {
+	for _, failing := range []string{"docker run -d", traefikAnswers} {
 		sc := &fakeShell{fails: func(c string) bool { return strings.HasPrefix(c, failing) }}
 		var lines []string
 		err := startTraefik(sc, cmd, nil, false, func(l string) { lines = append(lines, l) })
@@ -281,6 +289,6 @@ func TestStartTraefikPutsTheOldOneBackWhenTheNewOneFails(t *testing.T) {
 	sc := &fakeShell{}
 	require.NoError(t, startTraefik(sc, cmd, nil, false, func(string) {}))
 	removed := slices.IndexFunc(sc.cmds, func(c string) bool { return strings.HasPrefix(c, remove) })
-	assert.Less(t, indexOf(sc.cmds, traefikStayedUp), removed, "removed only once the new one stayed up")
+	assert.Less(t, indexOf(sc.cmds, traefikAnswers), removed, "removed only once the new one answered")
 	assert.Equal(t, -1, indexOf(sc.cmds, back))
 }
