@@ -6,6 +6,76 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
+## 1.2.7 (2026-12-01)
+
+A security fix for an instance with previews on and a deploy-policy
+exception: a pull request's preview holds its stack to the values the
+exception approved. A failed Traefik restart puts the Traefik that ran
+back. One migration (0089, a new column). A failed upgrade starts 1.2.6
+again without restoring the database. Upgrade from 1.2.6.
+
+### Before upgrading
+
+- **To see whether a preview on your instance had an exception without
+  its values**, run the query in the advisory (GHSA-jq2g-hhq3-889c,
+  "Check your instance") before the upgrade: the upgrade gives those
+  copies their values, and the query lists none afterwards.
+
+### After upgrading
+
+- **Grant again a deploy-policy exception from before 0.25.0 on a
+  service that has previews.** The service's page says "Covers any
+  value: granted before v0.25.0" for one. Its previews get the
+  exception with no approved values, so their deploys wait for an
+  instance operator until the service's own exception is granted
+  again. The service's own deploys go on as before.
+
+### Security
+
+- **A pull request's preview applies a deploy-policy exception to the
+  values it approved** (High, GHSA-jq2g-hhq3-889c). An exception
+  approves exact values: the folder a stack mounts, the device it is
+  given, a network share's address. A preview opened by a member
+  deploys copies of the services that build from the pull request's
+  repository, and a copy got its original's exception with the rules
+  it grants and without the values it approved, which Toft read as an
+  exception from before 0.25.0: one that covers its rules at any
+  value. On a project with previews on, a member with write access to
+  the repository could change such a value on a branch, a mounted
+  server folder for one, and the preview deployed it with no approval.
+  Affected: a Compose stack that builds from the project's repository
+  and has an exception. Not affected: a preview opened with an API
+  key, and services that aren't Compose stacks. A copy now takes the
+  approved values, and a pull request that changes one has its
+  preview's deploy wait for an instance operator, as the service's own
+  deploy does. An exception without approved values covers nothing
+  unless the upgrade marked it as granted before 0.25.0; granting it
+  again ends the mark. Going back to 1.2.6 brings the gap back.
+
+### Servers
+
+- **A failed Traefik restart puts the Traefik that ran back.** Before
+  this, a failed Traefik restart, Re-provision included, left the
+  server with no Traefik: the running one was removed before the new
+  one started. Now it is stopped and kept, the new one is started and
+  checked, and the old one is started again when the new one didn't
+  stay up. It is removed only once the new one runs. A restart that
+  stopped halfway is put right at the server's next health check
+  (#67).
+- **The restart that keeps a look-alike container out of the routes
+  is tried again after a failed provisioning run**, 5 minutes after
+  the first failure and less often while it keeps failing, up to an
+  hour. It waited for a Re-provision. A Traefik Toft didn't start is
+  never restarted (#67).
+
+### Fixes
+
+- A number above 2147483647 in a path, a list's cursor, an issue key
+  or an issue's cycle is refused where it is read: a pull request's,
+  issue's, cycle's or doc version's number. It used to wrap around to
+  another row of the same project or workspace, one the caller could
+  already reach by its own number (#66).
+
 ## 1.2.6 (2026-11-30)
 
 A security fix: an ID in a request's path is used in one spelling. Two
