@@ -564,6 +564,31 @@ func TestUntrustedRefusals(t *testing.T) {
 	}
 }
 
+// An untrusted preview never starts a Compose stack, whatever exception its
+// original holds: that is what keeps a granted remote build context
+// (remote_build_context), whose URL the pull request can change, out of it.
+func TestUntrustedStartRefusesAComposeStack(t *testing.T) {
+	f := newFake()
+	s := newSvc(f)
+	ctx := context.Background()
+	f.sources[1].SourceType = "docker-compose"
+	f.open("p1", 45, true)
+	f.emit("p1")
+	s.ApplyEvents(ctx)
+	if _, err := s.Approve(ctx, "proj", "repo", 45, sha('a'), Actor{UserID: "sam"}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	pv := f.previews["p1"]
+	if pv.EnvID != "" || len(f.deploys) != 0 || !strings.Contains(pv.Note, "api is a Compose stack") {
+		t.Fatalf("a stack started in an untrusted preview: %+v, deploys %d", pv, len(f.deploys))
+	}
+	for _, e := range f.events {
+		if strings.HasPrefix(e, "copy ") {
+			t.Fatalf("copied for an untrusted preview of a stack: %v", f.events)
+		}
+	}
+}
+
 // An untrusted preview that holds a copy of a service that became a Compose
 // stack refuses it at each later deploy too, not only at its start.
 func TestUntrustedLaterDeployRefusesCompose(t *testing.T) {

@@ -109,6 +109,16 @@ func pinned(v Violation) PinnedValue {
 	return PinnedValue{Fingerprint: v.Fingerprint, Rule: v.Rule, Service: v.Service, Field: v.Field, Value: v.Value, Image: v.Image, Message: v.Message}
 }
 
+// shown is p for showing. What a release before v1.2.8 stored can hold a
+// URL with its token: a build context's in the image, a log driver's
+// address in the value.
+func (p PinnedValue) shown() PinnedValue {
+	p.Value = composespec.RedactURLSecrets(p.Value)
+	p.Image = composespec.RedactURLSecrets(p.Image)
+	p.Message = composespec.RedactURLSecrets(p.Message)
+	return p
+}
+
 func (p PinnedValue) violation() Violation {
 	return Violation{Rule: p.Rule, Service: p.Service, Field: p.Field, Value: p.Value, Image: p.Image, Message: p.Message, Fingerprint: p.Fingerprint}
 }
@@ -171,7 +181,7 @@ func (c *LastCheck) view(exc *Exception) *DeployCheckView {
 	}
 	vs := make([]Violation, 0, len(c.Values))
 	for _, p := range c.Values {
-		v := p.violation()
+		v := p.shown().violation()
 		v.State = exc.state(v)
 		vs = append(vs, v)
 	}
@@ -264,10 +274,11 @@ func (e *Exception) values() []PinnedValue {
 	if e == nil || e.AnyValue {
 		return nil
 	}
-	if e.AllowedValues == nil {
-		return []PinnedValue{}
+	out := make([]PinnedValue, len(e.AllowedValues))
+	for i, p := range e.AllowedValues {
+		out[i] = p.shown()
 	}
-	return e.AllowedValues
+	return out
 }
 
 // Decision is the outcome of a policy check.

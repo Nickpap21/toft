@@ -403,14 +403,30 @@ func (c *checker) serviceVolume(service, field string, v types.ServiceVolumeConf
 }
 
 func (c *checker) build(service, field string, b *types.BuildConfig) {
+	// docker compose hands the build to bake, which evaluates ${...} in
+	// these fields after this check has read it as text: "${".."}" is one
+	// folder name here and the parent folder there.
+	paths := map[string]string{field + ".context": b.Context, field + ".dockerfile": b.Dockerfile}
+	for name, v := range b.AdditionalContexts {
+		paths[field+".additional_contexts."+name] = v
+	}
+	for _, f := range sortedKeys(paths) {
+		if strings.Contains(paths[f], "${") {
+			c.add(RuleExternalRef, service, f, "%s holds ${...}, which the build would evaluate after this check", paths[f])
+		}
+	}
 	localContext := ""
 	if b.Context != "" && !strings.Contains(b.Context, "://") && !isRemoteContext(b.Context) {
 		localContext = b.Context
 		if !c.inside(b.Context) {
 			c.add(RuleExternalRef, service, field+".context", "build context %s is outside the project", b.Context)
 		}
+	} else if b.Context != "" {
+		c.remoteBuild(service, field+".context", "build context", b.Context)
 	}
-	if b.Dockerfile != "" {
+	if strings.Contains(b.Dockerfile, "://") {
+		c.remoteBuild(service, field+".dockerfile", "Dockerfile", b.Dockerfile)
+	} else if b.Dockerfile != "" {
 		df := b.Dockerfile
 		if !filepath.IsAbs(df) && localContext != "" {
 			df = filepath.Join(localContext, df)
@@ -421,7 +437,12 @@ func (c *checker) build(service, field string, b *types.BuildConfig) {
 	}
 	for _, name := range sortedKeys(b.AdditionalContexts) {
 		v := b.AdditionalContexts[name]
-		if strings.Contains(v, "://") || strings.HasPrefix(v, types.ServicePrefix) || isRemoteContext(v) {
+		// docker-image:// names a base image, as FROM does.
+		if strings.HasPrefix(v, types.ServicePrefix) || strings.HasPrefix(v, "docker-image://") {
+			continue
+		}
+		if strings.Contains(v, "://") || isRemoteContext(v) {
+			c.remoteBuild(service, field+".additional_contexts."+name, "build context", v)
 			continue
 		}
 		if !c.inside(v) {
@@ -464,6 +485,40 @@ func (c *checker) build(service, field string, b *types.BuildConfig) {
 		c.addValue(RuleRuntime, service, field+".isolation", b.Isolation, "isolation overrides are not allowed (%s)", b.Isolation)
 	}
 	c.labels(service, field+".labels", b.Labels)
+}
+
+// remoteBuild raises remote_build_context for a context or Dockerfile the
+// builder fetches itself, from a git or http address. The value an exception
+// pins is the URL as written, with any token in it. Every other scheme is
+// refused: cwd:// and oci-layout:// name files on the server the build runs
+// on, and one nobody knows is not let through.
+func (c *checker) remoteBuild(service, field, what, url string) {
+	if !isRemoteContext(url) {
+		c.add(RuleExternalRef, service, field, "%s %s is read from outside the repository", what, url)
+		return
+	}
+	c.addValue(RuleRemoteBuildContext, service, field, url, "%s %s is fetched by the builder, not taken from the repository", what, url)
+}
+
+// urlUserinfo is the userinfo of a URL's authority, up to its last "@";
+// urlQuery a URL up to its query string, and that query string.
+var (
+	urlUserinfo = regexp.MustCompile(`[A-Za-z0-9+.-]*://[^/?#\s]*@`)
+	urlQuery    = regexp.MustCompile(`(://[^\s?#"']*\?)[^\s#"']+`)
+)
+
+// RedactURLSecrets is s with what a URL in it carries of a credential
+// removed, for showing: its userinfo and its query string
+// (https://user:token@host/x.git?key=1 becomes https://host/x.git?…).
+func RedactURLSecrets(s string) string {
+	s = urlUserinfo.ReplaceAllStringFunc(s, func(m string) string {
+		scheme, _, _ := strings.Cut(m, "://")
+		if scheme == "docker-image" {
+			return m // alpine@sha256:... is a digest, not a login
+		}
+		return scheme + "://"
+	})
+	return urlQuery.ReplaceAllString(s, "$1…")
 }
 
 // buildSecrets refuses a build's secret that is a variable the build tools

@@ -88,6 +88,12 @@ func Load(ctx context.Context, src Source) (*types.Project, []Violation, error) 
 	if src.Root == "" || !filepath.IsAbs(src.Root) {
 		return nil, nil, fmt.Errorf("%w: root must be an absolute path", ErrInvalid)
 	}
+	// compose-go leaves a leading ~ as it is when it has no home folder to
+	// resolve it with, and the path then counts as one inside the project;
+	// docker compose on the server has a home folder.
+	if _, err := os.UserHomeDir(); err != nil {
+		return nil, nil, fmt.Errorf("%w: no home folder to resolve ~ with (%v)", ErrInvalid, err)
+	}
 	root := filepath.Clean(src.Root)
 	projectDir := root
 	if src.ProjectDir != "" {
@@ -470,7 +476,10 @@ type sandboxLoader struct {
 }
 
 func (l *sandboxLoader) Accept(p string) bool {
-	return l.inline || filepath.IsAbs(p) || hasDotDot(p)
+	// docker compose fetches what it reads as a git repository (a scheme,
+	// user@host:path, github.com/...) or an OCI artifact (oci://) before it
+	// looks for a file of that name. A ":" covers every one but the last.
+	return l.inline || filepath.IsAbs(p) || hasDotDot(p) || strings.Contains(p, ":") || strings.HasPrefix(p, "github.com/")
 }
 
 func (l *sandboxLoader) Load(_ context.Context, p string) (string, error) {
@@ -504,6 +513,9 @@ var reservedCLIEnvPrefixes = []string{"DOCKER_", "COMPOSE_", "BUILDKIT_", "BUILD
 
 var reservedCLIEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true,
+	// docker compose sets PWD itself, to the folder it runs in, whatever
+	// environment it is started with.
+	"PWD":         true,
 	"GIT_ASKPASS": true, "GIT_EXEC_PATH": true, "GIT_DIR": true, "GIT_WORK_TREE": true,
 	"GIT_PROXY_COMMAND": true, "GIT_EXTERNAL_DIFF": true, "GIT_TEMPLATE_DIR": true,
 	"GIT_INDEX_FILE": true, "GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,

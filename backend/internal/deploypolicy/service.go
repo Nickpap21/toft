@@ -304,6 +304,12 @@ func finish(vs []Violation, secrets []string, image string, hashKey []byte) []Vi
 			// and shown without it, written in the file or not.
 			vs[i].Value = composespec.RedactVolumeSource(vs[i].Value, redactedSecret)
 		}
+		// The same for a token in a URL: a remote build context's, which
+		// the image of every violation of that compose service names too,
+		// a log driver's address, and any message that quotes one.
+		vs[i].Value = composespec.RedactURLSecrets(vs[i].Value)
+		vs[i].Image = composespec.RedactURLSecrets(vs[i].Image)
+		vs[i].Message = composespec.RedactURLSecrets(vs[i].Message)
 	}
 	return redactSecrets(vs, secrets)
 }

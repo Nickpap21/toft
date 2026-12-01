@@ -789,7 +789,73 @@ func (s *Service) WithRepositories(r RepoSource) { s.repos = r }
 var ErrAlreadyDeployed = errors.New("this push already deployed the service")
 
 func NewService(repo Repository, factory OrchestratorFactory, serviceSvc ServiceStatusUpdater, log *zap.Logger) *Service {
-	return &Service{repo: repo, factory: factory, serviceSvc: serviceSvc, log: log}
+	s := &Service{factory: factory, serviceSvc: serviceSvc, log: log}
+	if repo != nil {
+		s.repo = redactingRepo{repo}
+	}
+	return s
+}
+
+// redactingRepo keeps a URL's credentials out of what a deploy records, its
+// log lines and its error: a build prints the URL it fetches as the stack
+// wrote it (BuildKit's "load git source" line, an HTTP error's query
+// string), and the people who read a deploy's log are not all trusted with
+// the token in it. What a release before v1.2.8 recorded is read without
+// them too.
+type redactingRepo struct{ Repository }
+
+func redactLogs(logs []Log, err error) ([]Log, error) {
+	for i := range logs {
+		logs[i].Message = composespec.RedactURLSecrets(logs[i].Message)
+	}
+	return logs, err
+}
+
+func redactDeployments(ds []Deployment, err error) ([]Deployment, error) {
+	for i := range ds {
+		ds[i].ErrorMsg = composespec.RedactURLSecrets(ds[i].ErrorMsg)
+	}
+	return ds, err
+}
+
+func (r redactingRepo) ListLogs(ctx context.Context, deploymentID string) ([]Log, error) {
+	return redactLogs(r.Repository.ListLogs(ctx, deploymentID))
+}
+
+func (r redactingRepo) ListLogsAfter(ctx context.Context, deploymentID string, afterID int64) ([]Log, error) {
+	return redactLogs(r.Repository.ListLogsAfter(ctx, deploymentID, afterID))
+}
+
+func (r redactingRepo) ListLogsFiltered(ctx context.Context, deploymentID, search string) ([]Log, error) {
+	return redactLogs(r.Repository.ListLogsFiltered(ctx, deploymentID, search))
+}
+
+func (r redactingRepo) GetByID(ctx context.Context, id string) (*Deployment, error) {
+	d, err := r.Repository.GetByID(ctx, id)
+	if d != nil {
+		d.ErrorMsg = composespec.RedactURLSecrets(d.ErrorMsg)
+	}
+	return d, err
+}
+
+func (r redactingRepo) ListByService(ctx context.Context, serviceID string) ([]Deployment, error) {
+	return redactDeployments(r.Repository.ListByService(ctx, serviceID))
+}
+
+func (r redactingRepo) ListByServicePaginated(ctx context.Context, serviceID string, limit int32, before *time.Time, beforeID string) ([]Deployment, error) {
+	return redactDeployments(r.Repository.ListByServicePaginated(ctx, serviceID, limit, before, beforeID))
+}
+
+func (r redactingRepo) InsertLog(ctx context.Context, deploymentID, message string) (*Log, error) {
+	return r.Repository.InsertLog(ctx, deploymentID, composespec.RedactURLSecrets(message))
+}
+
+func (r redactingRepo) UpdateStatus(ctx context.Context, id string, status Status, imageTag, commitSHA, errMsg string) (*Deployment, error) {
+	return r.Repository.UpdateStatus(ctx, id, status, imageTag, commitSHA, composespec.RedactURLSecrets(errMsg))
+}
+
+func (r redactingRepo) RecordRecovery(ctx context.Context, id, imageTag, summary string) error {
+	return r.Repository.RecordRecovery(ctx, id, imageTag, composespec.RedactURLSecrets(summary))
 }
 
 // WithBuildSlots lets at most n deploys clone and build at the same time.
@@ -3096,6 +3162,9 @@ func (s *Service) leaveForRecovery(ctx context.Context, deploymentID, errMsg str
 // (StopDeploys cancelled it) is reported to nobody: no failed commit check,
 // no alert and no failed-deploy issue for a service that is going away.
 func (s *Service) publishFailed(input TriggerInput, deploymentID, errMsg string) {
+	// The error goes to a commit check, the alert channels and every
+	// member's event stream.
+	errMsg = composespec.RedactURLSecrets(errMsg)
 	s.followLive(context.Background(), input)
 	s.turnMu.Lock()
 	deleting := s.deleting[input.ServiceID] > 0

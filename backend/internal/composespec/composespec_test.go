@@ -124,6 +124,23 @@ func TestValidate_OneCasePerRule(t *testing.T) {
 		{"env_file outside", "env_file: /app/.env", "", composespec.RuleExternalRef, "services.app.env_file[0]"},
 		{"build context absolute", "build: {context: /}", "", composespec.RuleExternalRef, "services.app.build.context"},
 		{"build context dotdot", "build: {context: ../..}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		// A remote context is fetched by the builder itself, without Toft's
+		// checkout of the repository: an operator grants each one.
+		{"build context git https", "build: {context: \"https://example.com/x.git#main\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.context"},
+		{"build context git scp", "build: {context: \"git@example.com:x.git\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.context"},
+		{"build context git ssh", "build: {context: \"ssh://git@example.com/x.git\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.context"},
+		{"build context github", "build: {context: \"github.com/example/x\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.context"},
+		{"build context tarball", "build: {context: \"http://example.com/x.tar.gz\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.context"},
+		{"build additional context git", "build: {context: ., additional_contexts: {x: \"https://example.com/x.git\"}}", "", composespec.RuleRemoteBuildContext, "services.app.build.additional_contexts.x"},
+		{"build dockerfile url", "build: {context: ., dockerfile: \"https://example.com/Dockerfile\"}", "", composespec.RuleRemoteBuildContext, "services.app.build.dockerfile"},
+		// Any other scheme is not an address: cwd:// and oci-layout:// name
+		// files on the server the build runs on. Refused, and never granted.
+		{"build context cwd", "build: {context: \"cwd:///etc\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build context scheme in capitals", "build: {context: \"HTTPS://example.com/x.git\"}", "", composespec.RuleExternalRef, "services.app.build.context"},
+		{"build additional context cwd", "build: {context: ., additional_contexts: {x: \"cwd:///root\"}}", "", composespec.RuleExternalRef, "services.app.build.additional_contexts.x"},
+		{"build additional context oci layout", "build: {context: ., additional_contexts: {x: \"oci-layout:///var/lib/x\"}}", "", composespec.RuleExternalRef, "services.app.build.additional_contexts.x"},
+		{"build additional context image in capitals", "build: {context: ., additional_contexts: {x: \"DOCKER-IMAGE://alpine\"}}", "", composespec.RuleExternalRef, "services.app.build.additional_contexts.x"},
+		{"build dockerfile cwd", "build: {context: ., dockerfile: \"cwd:///etc/Dockerfile\"}", "", composespec.RuleExternalRef, "services.app.build.dockerfile"},
 		{"build privileged", "build: {context: ., privileged: true}", "", composespec.RulePrivileged, "services.app.build.privileged"},
 		{"build entitlement", "build: {context: ., entitlements: [security.insecure]}", "", composespec.RulePrivileged, "services.app.build.entitlements[0]"},
 		{"build network host", "build: {context: ., network: host}", "", composespec.RuleNetworkModeHost, "services.app.build.network"},
@@ -180,6 +197,79 @@ func TestValidate_LogDriverValueIsTheDriverAndItsOptions(t *testing.T) {
 	vs := validateInline(t, "services:\n  app:\n    image: alpine\n    logging: {driver: syslog, options: {syslog-address: \"tcp://10.0.0.5:514\", tag: app}}\n", nil)
 	require.Len(t, vs, 1)
 	assert.Equal(t, `syslog {"syslog-address":"tcp://10.0.0.5:514","tag":"app"}`, vs[0].Value)
+}
+
+// The exception for a remote build context is pinned to its URL: another
+// address or ref is another value, which an operator grants again.
+func TestValidate_RemoteBuildContextValueIsTheURL(t *testing.T) {
+	vs := validateInline(t, "services:\n  app:\n    build:\n      context: \"https://example.com/x.git#main\"\n      additional_contexts: {lib: \"https://example.com/lib.tar.gz\"}\n", nil)
+	require.Len(t, vs, 2)
+	assert.Equal(t, "https://example.com/lib.tar.gz", vs[0].Value)
+	assert.Equal(t, "https://example.com/x.git#main", vs[1].Value)
+}
+
+// An additional context that names an image, as FROM does, or a service of
+// the same stack downloads no build context.
+func TestValidate_ImageAndServiceBuildContextsAreFine(t *testing.T) {
+	for _, extra := range []string{"docker-image://alpine", "service:base"} {
+		t.Run(extra, func(t *testing.T) {
+			assert.Empty(t, validateInline(t, "services:\n  base:\n    build: {context: ./base}\n  app:\n    build: {context: ., additional_contexts: {x: \""+extra+"\"}}\n", nil))
+		})
+	}
+}
+
+// A remote include or extends file is refused where the file is loaded.
+func TestValidate_RemoteIncludeAndExtendsAreExternalRefs(t *testing.T) {
+	vs := validateInline(t, "include:\n  - https://example.com/compose.yml\nservices:\n  app:\n    image: alpine\n", nil)
+	assert.Equal(t, []string{"external_ref"}, rulesOf(vs))
+
+	vs = validateInline(t, "services:\n  app:\n    extends:\n      file: https://example.com/base.yml\n      service: x\n", nil)
+	assert.Equal(t, []string{"external_ref"}, rulesOf(vs))
+}
+
+// docker compose sets PWD itself, to the folder it runs in, whatever
+// environment it was started with: a file that reads it gets a value on
+// the server that the check never saw.
+func TestValidate_PWDIsThePlatforms(t *testing.T) {
+	for _, field := range []string{
+		`network_mode: "${PWD:+host}"`,
+		`pid: "${PWD:+host}"`,
+		`volumes: [".${PWD:+/../../../../../etc}:/h"]`,
+	} {
+		vs := validateInline(t, "services:\n  app:\n    image: alpine\n    "+field+"\n", nil)
+		assert.Equal(t, []string{"reserved_env"}, rulesOf(vs), field)
+	}
+	assert.True(t, composespec.IsReservedCLIEnv("PWD"), "nor is it a service's to set")
+}
+
+// docker compose hands a build to bake, which evaluates ${...} in a build
+// context and a Dockerfile path after this check has read it as text: a
+// "$${...}" in the file, or a variable's value. Bake refuses a path that
+// leaves the project; this check doesn't lean on that. An argument and an
+// inline Dockerfile are escaped by compose and keep theirs.
+func TestValidate_ABuildPathHoldsNothingTheBuildWouldEvaluate(t *testing.T) {
+	for _, build := range []string{
+		`{context: '$${".."}/$${".."}/etc'}`,
+		`{context: "${CTX}"}`,
+		`{context: ., dockerfile: '$${"Dockerfile"}'}`,
+		`{context: ., additional_contexts: {r: '$${".."}'}}`,
+		`{context: ., additional_contexts: {r: 'docker-image://$${X}'}}`,
+	} {
+		vs := validateInline(t, "services:\n  app:\n    build: "+build+"\n", map[string]string{"CTX": `${".."}`})
+		assert.Equal(t, []string{"external_ref"}, rulesOf(vs), build)
+	}
+	kept := "services:\n  app:\n    build:\n      context: .\n      args: {V: '$${HOME}'}\n      dockerfile_inline: \"FROM alpine\\nARG V\\nRUN echo $${V}\\n\"\n"
+	assert.Empty(t, validateInline(t, kept, nil))
+}
+
+// Without a home folder compose-go leaves a leading ~ as it is, and the
+// path counts as one inside the project; docker compose on the server has
+// a home folder and mounts that. The check refuses to run blind.
+func TestValidate_NoHomeFolderIsNoCheck(t *testing.T) {
+	t.Setenv("HOME", "")
+	for _, field := range []string{`volumes: ["~/x:/x"]`, `env_file: ["~/x.env"]`, `build: {context: "~/x"}`} {
+		assert.NotEmpty(t, validateInline(t, "services:\n  app:\n    image: alpine\n    "+field+"\n", nil), field)
+	}
 }
 
 func TestValidate_LogDriversThatStayOnTheServerAreFine(t *testing.T) {
@@ -415,6 +505,29 @@ func TestRepo_IncludeOutsideRepoIsRejected(t *testing.T) {
 	})
 	vs := validateRepo(t, root, "docker-compose.yml", "", nil)
 	assert.Equal(t, []string{"external_ref"}, rulesOf(vs))
+}
+
+// docker compose fetches an include or an extends file it reads as a git
+// repository or an OCI artifact, before it looks for a file of that name.
+// A repository that holds such a file would have the check read one stack
+// and the server run another.
+func TestRepo_RemoteIncludeAndExtendsAreRejectedThoughAFileHasTheName(t *testing.T) {
+	for _, ref := range []string{
+		"oci://registry.example/x:y", "https://git.example/x.git", "HTTPS://git.example/x.git",
+		"ssh://git@git.example/x.git", "git://git.example/x.git", "git@git.example:x/y",
+		"user@git.example:x/y", "github.com/x/y",
+	} {
+		for name, stack := range map[string]string{
+			"include": "include:\n  - \"" + ref + "\"\nservices:\n  a:\n    image: alpine\n",
+			"extends": "services:\n  a:\n    extends: {file: \"" + ref + "\", service: b}\n",
+		} {
+			t.Run(name+" "+ref, func(t *testing.T) {
+				root := t.TempDir()
+				writeFiles(t, root, map[string]string{"docker-compose.yml": stack, ref: "services:\n  b:\n    image: alpine\n"})
+				assert.Equal(t, []string{"external_ref"}, rulesOf(validateRepo(t, root, "docker-compose.yml", "", nil)))
+			})
+		}
+	}
 }
 
 func TestRepo_ExtendsAbsoluteIsRejected(t *testing.T) {
@@ -705,4 +818,21 @@ services:
 
 	_, err = composespec.BuiltServices(context.Background(), composespec.Source{Root: root, File: "missing.yml", ProjectName: "paas-test-12345678"})
 	assert.Error(t, err, "a file that can't be read has unknown builds")
+}
+
+// A URL's credentials are its userinfo and its query string: neither is
+// shown, in a value or in the middle of a line a build printed.
+func TestRedactURLSecrets(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://ci:tok3n@git.example/x.git#main":                          "https://git.example/x.git#main",
+		"https://git.example/x.tar.gz?token=tok3n":                         "https://git.example/x.tar.gz?…",
+		"https://ci:tok3n@git.example/x.git?token=tok3n&ref=main#sub":      "https://git.example/x.git?…#sub",
+		`Get "http://10.0.0.1/x.tgz?sig=tok3n": dial tcp: refused`:         `Get "http://10.0.0.1/x.tgz?…": dial tcp: refused`,
+		"#2 [internal] load git source https://ci:tok3n@git.example/x.git": "#2 [internal] load git source https://git.example/x.git",
+		"Is it up? yes: https://example.com/health":                        "Is it up? yes: https://example.com/health",
+		"./app":                            "./app",
+		"docker-image://alpine@sha256:abc": "docker-image://alpine@sha256:abc",
+	} {
+		assert.Equal(t, want, composespec.RedactURLSecrets(in))
+	}
 }

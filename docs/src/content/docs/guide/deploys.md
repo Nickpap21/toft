@@ -301,6 +301,9 @@ server. It checks each save and each deploy, and refuses, for example:
 - log drivers that send a service's logs off the server (loki, syslog,
   gelf, fluentd, splunk), which the Docker daemon does from the server's
   own network;
+- a build context, an additional context or a Dockerfile that the builder
+  fetches from a URL (a git repository, a tarball), which is not the
+  commit that was pushed;
 - another stack's external volumes, or networks outside the service's
   environment;
 - commands run on the server's host (Settings → Lifecycle hooks → Before

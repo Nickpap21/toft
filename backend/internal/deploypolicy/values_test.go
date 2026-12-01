@@ -2,8 +2,10 @@ package deploypolicy_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Nickpap21/toft/backend/internal/composespec"
@@ -127,6 +129,95 @@ func TestException_LogDriverIsPinnedToItsOptions(t *testing.T) {
 	require.Len(t, d.Violations, 1)
 	assert.Equal(t, composespec.RuleLogDriver, d.Violations[0].Rule)
 	assert.Equal(t, deploypolicy.StatePending, d.Violations[0].State)
+}
+
+// A grant of remote_build_context covers the URL it approved: another
+// address, or the same one with another token, is refused until granted
+// again. A token in the URL is pinned and never shown or stored.
+func TestException_RemoteBuildContextIsPinnedToItsURL(t *testing.T) {
+	repo := newFakeRepo()
+	stack := func(url string) string {
+		return "services:\n  a:\n    build: {context: \"" + url + "\"}\n"
+	}
+	const granted = "https://ci:tok3n-one@git.example/x.git#main"
+	repo.services["s1"] = &deploypolicy.StoredService{ID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: stack(granted)}
+	svc := deploypolicy.NewService(repo, deploypolicy.ModeEnforce, nil).WithOperatorChecker(fakeOperators{"op": true})
+	deploy := func(url string) deploypolicy.Decision {
+		return svc.CheckDeploy(context.Background(), deploypolicy.DeployCheck{
+			ServiceID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: stack(url)})
+	}
+
+	d := deploy(granted)
+	assert.True(t, d.Blocked, "not granted yet")
+	require.Len(t, d.Violations, 1)
+	v := d.Violations[0]
+	assert.Equal(t, composespec.RuleRemoteBuildContext, v.Rule)
+	assert.Equal(t, "https://git.example/x.git#main", v.Value)
+	assert.NotContains(t, v.Message+v.Image+strings.Join(d.LogLines(), "\n"), "tok3n")
+
+	e, err := svc.GrantException(context.Background(), "op", "s1", []string{"remote_build_context"}, "vendored", digestOf(t, svc, "s1"), "v")
+	require.NoError(t, err)
+	require.Len(t, e.AllowedValues, 1)
+	assert.Equal(t, "https://git.example/x.git#main", e.AllowedValues[0].Value)
+	assert.NotContains(t, e.AllowedValues[0].Image, "tok3n")
+
+	d = deploy(granted)
+	assert.False(t, d.Blocked)
+	require.Len(t, d.Allowed, 1)
+	assert.Equal(t, deploypolicy.StatePinned, d.Allowed[0].State)
+
+	for name, url := range map[string]string{
+		"another address": "https://ci:tok3n-one@git.example/y.git#main",
+		"another ref":     "https://ci:tok3n-one@git.example/x.git#other",
+		"another token":   "https://ci:tok3n-two@git.example/x.git#main",
+	} {
+		d := deploy(url)
+		assert.True(t, d.Blocked, name)
+		require.Len(t, d.Violations, 1, name)
+		assert.Equal(t, deploypolicy.StatePending, d.Violations[0].State, name)
+		assert.NotContains(t, d.Violations[0].Value+d.Violations[0].Message+d.Violations[0].Image, "tok3n", name)
+	}
+}
+
+// The token of a URL is in no violation of the stack: not in another
+// rule's image, which names the build context, nor in a message that
+// quotes an address, nor in an image an earlier release stored.
+func TestException_AURLsTokenIsShownNowhere(t *testing.T) {
+	repo := newFakeRepo()
+	const stack = "services:\n  a:\n    build: {context: \"https://ci:tok3n-one@git.example/x.git\"}\n    privileged: true\n"
+	repo.services["s1"] = &deploypolicy.StoredService{ID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: stack}
+	svc := deploypolicy.NewService(repo, deploypolicy.ModeEnforce, nil).WithOperatorChecker(fakeOperators{"op": true})
+
+	const query = "services:\n  a:\n    build: {context: \"https://git.example/x.tar.gz?token=tok3n-query\"}\n    privileged: true\n"
+	const logs = "services:\n  a:\n    image: alpine\n    logging: {driver: syslog, options: {syslog-address: \"tcp://ci:tok3n-log@logs.example:514\"}}\n"
+	for content, rules := range map[string]int{stack: 2, query: 2, logs: 1, "include:\n  - https://ci:tok3n-inc@git.example/c.yml\n" + stack: 1} {
+		d := svc.CheckDeploy(context.Background(), deploypolicy.DeployCheck{ServiceID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: content})
+		require.Len(t, d.Violations, rules)
+		for _, v := range d.Violations {
+			assert.NotContains(t, v.Value+v.Message+v.Image, "tok3n", "%s %s", v.Rule, v.Field)
+		}
+		assert.NotContains(t, strings.Join(d.LogLines(), "\n"), "tok3n")
+	}
+
+	repo.exceptions["s1"] = &deploypolicy.Exception{ServiceID: "s1", AllowedRules: []composespec.Rule{composespec.RulePrivileged},
+		AllowedValues: []deploypolicy.PinnedValue{{Rule: composespec.RulePrivileged, Service: "a", Field: "services.a.privileged", Image: "build https://ci:tok3n-old@git.example/x.git Dockerfile"}}}
+	p, err := svc.ServicePolicy(context.Background(), "op", "", "s1")
+	require.NoError(t, err)
+	require.Len(t, p.Exception.AllowedValues, 1)
+	assert.Equal(t, "build https://git.example/x.git Dockerfile", p.Exception.AllowedValues[0].Image)
+
+	old := deploypolicy.PinnedValue{Rule: composespec.RuleLogDriver, Service: "a", Field: "services.a.logging.driver", Fingerprint: "f",
+		Value: "syslog syslog-address=tcp://ci:tok3n-old@logs.example:514", Image: "build https://ci:tok3n-old@git.example/x.git Dockerfile", Message: "sends its log to tcp://ci:tok3n-old@logs.example:514"}
+	repo.exceptions["s1"].AllowedValues = []deploypolicy.PinnedValue{old}
+	repo.services["s2"] = &deploypolicy.StoredService{ID: "s2", SourceType: deploypolicy.SourceCompose, ComposeRepoURL: "https://git.example/infra"}
+	repo.checks["s2"] = &deploypolicy.LastCheck{CommitSHA: "abc", Values: []deploypolicy.PinnedValue{old}}
+	for _, id := range []string{"s1", "s2"} {
+		p, err := svc.ServicePolicy(context.Background(), "op", "", id)
+		require.NoError(t, err)
+		shown, err := json.Marshal(p)
+		require.NoError(t, err)
+		assert.NotContains(t, string(shown), "tok3n", id)
+	}
 }
 
 // An exception from before v0.25.0 has no values and still covers its
