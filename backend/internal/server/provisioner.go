@@ -553,14 +553,14 @@ func ensureTraefik(sc shell, acmeEmail string, dns *DNSConfig, syncRoutes func()
 }
 
 // traefikAnswers fails, with the end of Traefik's log, unless paas-traefik
-// answers its ping within about 20 seconds of its start and was never
-// restarted: it stops waiting as soon as the container has exited or been
-// restarted, since the routes wait with it. Ping is on the metrics
-// entrypoint, which only Traefik's own container reaches.
+// answers its ping within 20 tries a second apart and was never restarted:
+// it stops waiting as soon as the container has exited or been restarted,
+// since the routes wait with it, and no docker call may hang. Ping is on
+// the metrics entrypoint, which only Traefik's own container reaches.
 const traefikAnswers = `i=0; ok=
 while [ "$i" -lt 20 ]; do
-  [ "$(docker inspect --format '{{.State.Running}}{{.RestartCount}}' paas-traefik 2>/dev/null)" = true0 ] || break
-  docker exec paas-traefik wget -qO /dev/null -T 2 http://127.0.0.1:` + hoststats.LatencyPort + `/ping 2>/dev/null && { ok=1; break; }
+  [ "$(timeout 5 docker inspect --format '{{.State.Running}}{{.RestartCount}}' paas-traefik 2>/dev/null)" = true0 ] || break
+  timeout 5 docker exec paas-traefik wget -qO /dev/null -T 2 http://127.0.0.1:` + hoststats.LatencyPort + `/ping 2>/dev/null && { ok=1; break; }
   i=$((i+1)); sleep 1
 done
 [ -n "$ok" ] || { docker logs --tail 5 paas-traefik 2>&1; false; }`
