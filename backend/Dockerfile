@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The builder runs on the build machine and cross-compiles for the target
 # platform (release images are amd64 and arm64, D-61).
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 WORKDIR /app
 
 COPY go.mod go.sum ./
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/go/pkg/mod \
 # panel serves it to servers. The release job builds this stage on its own
 # (--target agent-bins) and signs what it outputs; the image then carries
 # those signed binaries from agent-dist/.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec AS agent-build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agent-build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/root/go/pkg/mod \
