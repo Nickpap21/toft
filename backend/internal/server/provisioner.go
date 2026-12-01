@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Nickpap21/toft/backend/internal/hoststats"
 	"github.com/Nickpap21/toft/backend/internal/rollout"
@@ -50,6 +51,18 @@ type hostShell struct {
 }
 
 func (s hostShell) Exec(cmd string) (string, error) { return s.h.Exec(s.ctx, cmd) }
+
+// cleanUpShell is sc for a clean-up that must run though the caller's
+// context has ended (a cancelled run, a deadline that passed): on a context
+// of its own, for a minute.
+func cleanUpShell(sc shell) (shell, context.CancelFunc) {
+	h, ok := sc.(hostShell)
+	if !ok {
+		return sc, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), time.Minute)
+	return hostShell{ctx: ctx, h: h.h}, cancel
+}
 
 func (s hostShell) ExecInput(cmd string, stdin io.Reader) (string, error) {
 	return s.h.ExecInput(s.ctx, cmd, stdin)
@@ -607,7 +620,9 @@ func startTraefik(sc shell, cmd string, dns *DNSConfig, files bool, logFn func(s
 		logFn("docker: " + trimmed)
 	}
 	if err != nil {
-		if _, rerr := sc.Exec("docker rm -f paas-traefik >/dev/null 2>&1; docker rename paas-traefik-old paas-traefik && docker start paas-traefik"); rerr == nil {
+		back, cancel := cleanUpShell(sc)
+		defer cancel()
+		if _, rerr := back.Exec("docker rm -f paas-traefik >/dev/null 2>&1; docker rename paas-traefik-old paas-traefik && docker start paas-traefik"); rerr == nil {
 			logFn("The Traefik that ran before is running again")
 		}
 		return fmt.Errorf("start Traefik: %w", err)
