@@ -36,6 +36,18 @@ const traefikRedirectPriority = "--entrypoints.web.http.redirections.entrypoint.
 // services' request durations (D-156), on its container's loopback.
 const traefikMetricsEntrypoint = "--entrypoints.metrics.address=127.0.0.1:" + hoststats.LatencyPort
 
+// cutoverRetry is when cutOverRoutes next restarts the Traefik of a server
+// whose last run failed: 5 minutes after its first failed run in a row,
+// doubling to an hour, and at once after a run that worked or a person's
+// Provision. It holds back the retry for the look-alike constraint and a
+// switch of the routes alike: each try stops the running Traefik.
+// ponytail: in memory, so a restarted backend starts again at 5 minutes; a
+// column on the provisioning run if that ever matters.
+type cutoverRetry struct {
+	wait time.Duration
+	next time.Time
+}
+
 // routesSync returns, when srv's agent writes the routes, the request that
 // has it write them all (ensureTraefik), or nil.
 func (s *Service) routesSync(ctx context.Context, srv *Server) func() (int, error) {
@@ -86,7 +98,9 @@ func (s *Service) KeepTraefikCurrent(ctx context.Context, serverID string) error
 // passed over a container with a service's label and a compose project.
 // Each restart applies the whole configuration, so a server upgraded past
 // all three restarts once. Never while a provisioning run
-// is under way, nor after a failed one.
+// is under way, nor after a failed one, except for a Traefik that lacks
+// the look-alike constraint: that one is asked again, less and less often
+// while the runs fail (cutoverRetry).
 func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	sync := s.routesSync(ctx, srv)
 	files := sync != nil
@@ -103,7 +117,10 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	}
 	// After a failed run the redirect waits for a person's Re-provision:
 	// retrying every 5 minutes would replace that run's log each time.
+	// The look-alike constraint doesn't wait: it is a protection.
 	lastFailed := err == nil && run.OK != nil && !*run.OK
+	retry, _ := s.retries.Load(srv.ID)
+	prev, _ := retry.(cutoverRetry)
 	// This run replaces that one's record but sets up no firewall: what
 	// that one left out still is.
 	var kept []string
@@ -112,7 +129,10 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	}
 	log := s.log.With(zap.String("server_id", srv.ID))
 	sc := shellFor(ctx, s.SSH(srv))
-	out, err := sc.Exec(`docker container inspect --format '{{json .Args}}|{{range .Mounts}}{{.Name}},{{end}}' paas-traefik`)
+	// A restart that stopped halfway (startTraefik) left the Traefik that
+	// ran before stopped under its other name: it is started again first.
+	out, err := sc.Exec(`docker container inspect paas-traefik >/dev/null 2>&1 || { docker rename paas-traefik-old paas-traefik && docker start paas-traefik; } >/dev/null 2>&1; ` +
+		`docker container inspect --format '{{json .Args}}|{{range .Mounts}}{{.Name}},{{end}}' paas-traefik`)
 	args, mounts, _ := strings.Cut(strings.TrimSpace(out), "|")
 	readsFiles := strings.Contains(args, traefikFileFlag)
 	// To the labels only once on SSH: an agent server whose agent can't
@@ -121,8 +141,9 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 	redirectFirst := !strings.Contains(args, traefikRedirectPriority)
 	noMetrics := !strings.Contains(args, traefikMetricsEntrypoint)
 	lookAlikes := !readsFiles && !strings.Contains(args, traefikConstraintFlag)
-	stale := readsFiles == files && !lastFailed && (redirectFirst || noMetrics || lookAlikes)
-	if err != nil || !switchRoutes && !stale || !strings.Contains(","+mounts, ","+traefikAcmeVolume+",") {
+	stale := readsFiles == files && (lookAlikes || !lastFailed && (redirectFirst || noMetrics))
+	waiting := lastFailed && time.Now().Before(prev.next)
+	if err != nil || waiting || !switchRoutes && !stale || !strings.Contains(","+mounts, ","+traefikAcmeVolume+",") {
 		return
 	}
 	if files {
@@ -185,7 +206,12 @@ func (s *Service) cutOverRoutes(ctx context.Context, srv *Server) {
 		return nil
 	}()
 	msg := ""
+	s.retries.Delete(srv.ID)
 	if err != nil {
+		// A minute short: the health poll comes every 5 minutes, and the
+		// one this wait ends on must not find itself a moment early.
+		wait := min(max(2*prev.wait, 5*time.Minute), time.Hour)
+		s.retries.Store(srv.ID, cutoverRetry{wait: wait, next: started.Add(wait - time.Minute)})
 		msg = err.Error()
 		log.Warn("could not switch Traefik's routes", zap.Bool("files", files), zap.Error(err))
 	}

@@ -550,8 +550,15 @@ func ensureTraefik(sc shell, acmeEmail string, dns *DNSConfig, syncRoutes func()
 	return startTraefik(sc, cmd, dns, files, logFn)
 }
 
+// traefikStayedUp fails, with the end of Traefik's log, unless paas-traefik
+// is running three seconds after its start and was never restarted.
+const traefikStayedUp = `sleep 3; test "$(docker inspect --format '{{.State.Running}}{{.RestartCount}}' paas-traefik 2>/dev/null)" = true0 || { docker logs --tail 5 paas-traefik 2>&1; false; }`
+
 // startTraefik writes Traefik's files, then replaces any paas-traefik
-// container with one started by cmd (traefikConfig).
+// container with one started by cmd (traefikConfig). The two can't hold
+// ports 80 and 443 at once, so the old one is stopped and kept as
+// paas-traefik-old until the new one has stayed up, and started again when
+// it hasn't: a start that fails costs the routes a pause, not Traefik.
 func startTraefik(sc shell, cmd string, dns *DNSConfig, files bool, logFn func(string)) error {
 	logFn("Writing Traefik dynamic config...")
 	if _, err := sc.Exec("mkdir -p " + traefikRoutesDir); err != nil {
@@ -573,15 +580,28 @@ func startTraefik(sc shell, cmd string, dns *DNSConfig, files bool, logFn func(s
 	if out, err := sc.Exec("docker pull -q " + traefikImage + " 2>&1"); err != nil {
 		return fmt.Errorf("pull Traefik (the running one is left as it is): %s: %w", strings.TrimSpace(out), err)
 	}
-	_, _ = sc.Exec("docker rm -f paas-traefik 2>/dev/null || true")
+	// An old one left by a run that stopped halfway is kept when there is
+	// no other; where the rename fails the old one goes, as before. Two
+	// seconds for its open connections: the routes wait for it.
+	_, _ = sc.Exec("docker stop -t 2 paas-traefik >/dev/null 2>&1 && { docker rm -f paas-traefik-old; docker rename paas-traefik paas-traefik-old || docker rm -f paas-traefik; } >/dev/null 2>&1; true")
 	logFn("Starting Traefik v3.6.10 with Let's Encrypt ACME...")
 	out, err := sc.Exec(cmd)
+	if err == nil {
+		// docker run -d succeeds for a Traefik that exits on its arguments.
+		var log string
+		log, err = sc.Exec(traefikStayedUp)
+		out += "\n" + log
+	}
 	if trimmed := strings.TrimSpace(out); trimmed != "" {
 		logFn("docker: " + trimmed)
 	}
 	if err != nil {
+		if _, rerr := sc.Exec("docker rm -f paas-traefik >/dev/null 2>&1; docker rename paas-traefik-old paas-traefik && docker start paas-traefik"); rerr == nil {
+			logFn("The Traefik that ran before is running again")
+		}
 		return fmt.Errorf("start Traefik: %w", err)
 	}
+	_, _ = sc.Exec("docker rm -f paas-traefik-old >/dev/null 2>&1 || true")
 	logFn("Traefik v3.6.10 started successfully")
 	// Its access log goes to the container's log now, capped by Docker's
 	// local driver; the file it wrote here was never rotated.
