@@ -141,6 +141,11 @@ func TestException_LegacyCoversAnyValue(t *testing.T) {
 	for _, v := range d.Allowed {
 		assert.Equal(t, deploypolicy.StateGranted, v.State)
 	}
+
+	// No values alone, as a copy or any other row may be written, approve
+	// nothing (0089).
+	repo.exceptions["s1"].AnyValue = false
+	assert.True(t, deployImage(svc, "agent:1", "/srv/a", "echo hi").Blocked)
 }
 
 // A secret's value counts though the screens never show it: a changed

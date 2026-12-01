@@ -354,3 +354,57 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- 0089: an exception with no approved values covered its rules at any
+-- value, as one granted before values were kept (0055) does. A preview's
+-- copy was written that way too, so it covered values no one approved.
+-- any_value now says which rows are from before 0055; without it, no
+-- values approve nothing. The mark is set only while the column is
+-- missing, so once, and never on a fresh install (Atlas creates the table
+-- with it): a row without values written later is never from before, and
+-- a preview's copy never is. The copies get their original's values (none
+-- where it has none) first, and on every run, like 0061: a release before
+-- this one, back after a rollback, still copies without them.
+DO $$
+DECLARE
+    first_run  BOOLEAN;
+    has_values BOOLEAN;
+BEGIN
+    IF to_regclass('public.service_deploy_policy_exceptions') IS NULL THEN
+        RETURN;
+    END IF;
+    first_run := NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'service_deploy_policy_exceptions' AND column_name = 'any_value');
+    has_values := EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'service_deploy_policy_exceptions' AND column_name = 'allowed_values');
+    IF first_run THEN
+        -- The old release still serves: give up rather than queue it behind the ALTER.
+        PERFORM set_config('lock_timeout', '5s', true);
+        ALTER TABLE service_deploy_policy_exceptions ADD COLUMN IF NOT EXISTS any_value BOOLEAN NOT NULL DEFAULT false;
+    END IF;
+    IF has_values THEN
+        UPDATE service_deploy_policy_exceptions x
+        SET allowed_values = COALESCE(o.allowed_values, '[]'::jsonb)
+        FROM services s
+        LEFT JOIN service_deploy_policy_exceptions o ON o.service_id = s.preview_of
+        WHERE s.id = x.service_id AND s.preview_of IS NOT NULL AND x.allowed_values IS NULL;
+    END IF;
+    IF NOT first_run THEN
+        RETURN;
+    END IF;
+    IF has_values THEN
+        UPDATE service_deploy_policy_exceptions SET any_value = true WHERE allowed_values IS NULL;
+    ELSIF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'services' AND column_name = 'preview_of'
+    ) THEN
+        -- A schema from before 0055: every exception is from before it,
+        -- but for the copies of previews (0047).
+        UPDATE service_deploy_policy_exceptions x SET any_value = true
+        FROM services s WHERE s.id = x.service_id AND s.preview_of IS NULL;
+    ELSE
+        UPDATE service_deploy_policy_exceptions SET any_value = true;
+    END IF;
+END $$;

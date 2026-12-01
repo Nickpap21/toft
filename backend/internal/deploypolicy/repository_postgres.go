@@ -46,7 +46,7 @@ func toException(r exceptionRow) (*Exception, error) {
 		ServiceID: r.ServiceID, AllowedRules: toRules(r.AllowedRules), Reason: r.Reason,
 		GrantedBy: r.GrantedBy, GrantedByName: r.GrantedByName, GrantedByEmail: r.GrantedByEmail,
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
-		AllowedValues: values, AnyValue: r.AllowedValues == nil,
+		AllowedValues: values, AnyValue: r.AnyValue && r.AllowedValues == nil,
 	}, nil
 }
 
@@ -57,7 +57,7 @@ type storedValue struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
-// encodeValues is nil (SQL NULL) for nil: no values, any value allowed.
+// encodeValues is nil (SQL NULL) for nil: no values, none approved.
 func encodeValues(vs []PinnedValue) ([]byte, error) {
 	if vs == nil {
 		return nil, nil

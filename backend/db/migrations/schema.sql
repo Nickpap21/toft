@@ -647,8 +647,12 @@ CREATE TABLE IF NOT EXISTS service_deploy_policy_exceptions (
     -- The values the grant approved (K3, 0055): an array of
     -- {fingerprint, rule, service, field, message, image}. A deploy is
     -- allowed a granted rule's violation only when its fingerprint is here.
-    -- NULL for exceptions granted before 0055, which cover by rule.
-    allowed_values JSONB      CHECK (allowed_values IS NULL OR jsonb_typeof(allowed_values) = 'array')
+    -- NULL approves no value, unless any_value says otherwise.
+    allowed_values JSONB      CHECK (allowed_values IS NULL OR jsonb_typeof(allowed_values) = 'array'),
+    -- Granted before 0055, when values weren't kept: it covers its rules at
+    -- any value while allowed_values is NULL (0089). Only premigrate.sql
+    -- sets it, once; a grant clears it.
+    any_value      BOOLEAN    NOT NULL DEFAULT false
 );
 
 -- The last deploy-time check of a service whose compose file comes from a

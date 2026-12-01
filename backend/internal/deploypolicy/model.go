@@ -86,7 +86,8 @@ type Exception struct {
 	// AllowedValues are the violations the grant approved (K3): a granted
 	// rule's violation is allowed at a deploy only when it is one of them.
 	// AnyValue is an exception granted before v0.25.0, which covers its
-	// rules at any value until granted again.
+	// rules at any value until granted again. The upgrade marks those
+	// (0089): no values alone is no value approved.
 	AllowedValues []PinnedValue
 	AnyValue      bool
 }

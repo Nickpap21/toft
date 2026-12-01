@@ -732,6 +732,59 @@ func TestRestartsSinceByComposeService(t *testing.T) {
 	require.True(t, db2.Earlier)
 }
 
+// A preview's copy takes its original's deploy-policy exception with the
+// values it approved, never as one that covers any value (0089); a preview
+// opened with an API key takes none.
+func TestPreviewCopyTakesAnExceptionsValues(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	repo := service.NewPostgresRepository(db, crypto.NewKeys("test-encryption-key", ""))
+	q := func(sql string, dst any, args ...any) {
+		t.Helper()
+		require.NoError(t, db.QueryRow(ctx, sql, args...).Scan(dst))
+	}
+	var userID, projectID, envID, previewEnvID string
+	q(`INSERT INTO users (email, name, password_hash) VALUES ('dev@toft.test', 'Dev', 'x') RETURNING id::text`, &userID)
+	q(`INSERT INTO projects (user_id, name) VALUES ($1, 'Shop') RETURNING id::text`, &projectID, userID)
+	q(`INSERT INTO environments (project_id, name) VALUES ($1, 'production') RETURNING id::text`, &envID, projectID)
+	q(`INSERT INTO environments (project_id, name) VALUES ($1, 'pr-1') RETURNING id::text`, &previewEnvID, projectID)
+
+	const pins = `[{"rule": "host_bind_mount", "fingerprint": "f1"}]`
+	for name, tc := range map[string]struct {
+		values    any  // the original's allowed_values, nil for NULL
+		anyValue  bool // and its any_value
+		untrusted bool
+		want      string // the copy's allowed_values; "" for no exception
+	}{
+		"approved values":        {values: pins, want: pins},
+		"granted before 0.25.0":  {anyValue: true, want: "[]"},
+		"opened with an API key": {values: pins, untrusted: true},
+	} {
+		orig, err := repo.Create(ctx, envID, service.CreateInput{Name: strings.ReplaceAll(name, " ", "-"), Type: service.TypeWeb, SourceType: service.SourceTypeDockerImage, DockerImage: "nginx", Port: 80})
+		require.NoError(t, err, name)
+		_, err = db.Exec(ctx, `INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, reason, granted_by, allowed_values, any_value)
+			VALUES ($1, '{host_bind_mount}', 'data', $2, $3::jsonb, $4)`, orig.ID, userID, tc.values, tc.anyValue)
+		require.NoError(t, err, name)
+		in := service.PreviewCopy{OriginalID: orig.ID, EnvironmentID: previewEnvID, Branch: "feature"}
+		if tc.untrusted {
+			in.Untrusted, in.Isolation = true, service.IsolationSandboxed
+		}
+		copyID, err := repo.CopyForPreview(ctx, in, "")
+		require.NoError(t, err, name)
+
+		rows, err := db.Query(ctx, `SELECT allowed_rules::text || ' ' || COALESCE(allowed_values::text, 'NULL') || ' ' || any_value || ' ' || reason
+			FROM service_deploy_policy_exceptions WHERE service_id = $1`, copyID)
+		require.NoError(t, err, name)
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err, name)
+		if tc.want == "" {
+			require.Empty(t, got, name)
+			continue
+		}
+		require.Equal(t, []string{"{host_bind_mount} " + tc.want + " false data"}, got, name)
+	}
+}
+
 // The container check is created, stored and read back, and the table
 // refuses what the service layer refuses (0081).
 func TestContainerHealthRoundTrip(t *testing.T) {

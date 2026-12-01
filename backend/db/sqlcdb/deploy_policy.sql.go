@@ -33,7 +33,7 @@ const getPolicyException = `-- name: GetPolicyException :one
 
 SELECT x.service_id::text AS service_id, x.allowed_rules, x.reason, COALESCE(x.granted_by::text, '')::text AS granted_by,
        COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email,
-       x.created_at, x.updated_at, x.allowed_values
+       x.created_at, x.updated_at, x.allowed_values, x.any_value
 FROM service_deploy_policy_exceptions x
 LEFT JOIN users u ON u.id = x.granted_by
 WHERE x.service_id = $1
@@ -49,10 +49,12 @@ type GetPolicyExceptionRow struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	AllowedValues  []byte             `json:"allowed_values"`
+	AnyValue       bool               `json:"any_value"`
 }
 
-// A service's deploy policy exception, with who granted it. allowed_values
-// is NULL for an exception granted before 0055 (it covers by rule).
+// A service's deploy policy exception, with who granted it. any_value
+// marks one granted before 0055, which covers by rule while its
+// allowed_values is NULL (0089).
 func (q *Queries) GetPolicyException(ctx context.Context, serviceID pgtype.UUID) (GetPolicyExceptionRow, error) {
 	row := q.db.QueryRow(ctx, getPolicyException, serviceID)
 	var i GetPolicyExceptionRow
@@ -66,6 +68,7 @@ func (q *Queries) GetPolicyException(ctx context.Context, serviceID pgtype.UUID)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AllowedValues,
+		&i.AnyValue,
 	)
 	return i, err
 }
@@ -199,7 +202,7 @@ func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, 
 const listPolicyExceptions = `-- name: ListPolicyExceptions :many
 SELECT x.service_id::text AS service_id, x.allowed_rules, x.reason, COALESCE(x.granted_by::text, '')::text AS granted_by,
        COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email,
-       x.created_at, x.updated_at, x.allowed_values
+       x.created_at, x.updated_at, x.allowed_values, x.any_value
 FROM service_deploy_policy_exceptions x
 LEFT JOIN users u ON u.id = x.granted_by
 `
@@ -214,6 +217,7 @@ type ListPolicyExceptionsRow struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	AllowedValues  []byte             `json:"allowed_values"`
+	AnyValue       bool               `json:"any_value"`
 }
 
 func (q *Queries) ListPolicyExceptions(ctx context.Context) ([]ListPolicyExceptionsRow, error) {
@@ -235,6 +239,7 @@ func (q *Queries) ListPolicyExceptions(ctx context.Context) ([]ListPolicyExcepti
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AllowedValues,
+			&i.AnyValue,
 		); err != nil {
 			return nil, err
 		}
@@ -380,6 +385,7 @@ SET allowed_rules  = EXCLUDED.allowed_rules,
     reason         = EXCLUDED.reason,
     granted_by     = EXCLUDED.granted_by,
     allowed_values = EXCLUDED.allowed_values,
+    any_value      = false,
     updated_at     = NOW()
 `
 

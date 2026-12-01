@@ -640,3 +640,117 @@ func TestPremigrateKeepsOldHealthChecksAndClampsTheirRanges(t *testing.T) {
 		t.Errorf("a new service: %s, want 500", got)
 	}
 }
+
+// An exception with no approved values covers any value only when it was
+// granted before values were kept (0089): premigrate marks those once,
+// while the mark's column is missing, and gives the copies of previews made
+// before their original's values.
+func TestPremigrateMarksExceptionsFromBeforeValues(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "db", "migrations", "premigrate.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := testdb.New(t)
+	ctx := context.Background()
+	q := func(query string, args ...any) string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow(ctx, query, args...).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	userID := q(`INSERT INTO users (email, name, password_hash) VALUES ('dev@toft.test', 'Dev', 'x') RETURNING id::text`)
+	projectID := q(`INSERT INTO projects (user_id, name) VALUES ($1, 'Shop') RETURNING id::text`, userID)
+	envID := q(`INSERT INTO environments (project_id, name) VALUES ($1, 'staging') RETURNING id::text`, projectID)
+	previewID := q(`INSERT INTO environments (project_id, name) VALUES ($1, 'pr-1') RETURNING id::text`, projectID)
+	// The schema before 0089.
+	if _, err := db.Exec(ctx, `ALTER TABLE service_deploy_policy_exceptions DROP COLUMN any_value`); err != nil {
+		t.Fatal(err)
+	}
+	const pins = `[{"fingerprint": "f1"}]`
+	service := func(name, env string, previewOf, values any) string {
+		id := q(`INSERT INTO services (environment_id, name, source_type, docker_image, preview_of)
+			VALUES ($1, $2, 'docker-image', 'web:1', $3) RETURNING id::text`, env, name, previewOf)
+		q(`INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, allowed_values)
+			VALUES ($1, '{host_bind_mount}', $2::jsonb) RETURNING id::text`, id, values)
+		return id
+	}
+	before := service("before", envID, nil, nil)
+	pinned := service("pinned", envID, nil, pins)
+	want := map[string]string{
+		before: "NULL true",
+		pinned: pins + " false",
+		service("copy-of-pinned", previewID, pinned, nil): pins + " false",
+		service("copy-of-before", previewID, before, nil): "[] false",
+	}
+
+	check := func() {
+		t.Helper()
+		for id, w := range want {
+			if got := q(`SELECT COALESCE(allowed_values::text, 'NULL') || ' ' || any_value FROM service_deploy_policy_exceptions WHERE service_id = $1`, id); got != w {
+				t.Errorf("%s: got %s, want %s", q(`SELECT name FROM services WHERE id = $1`, id), got, w)
+			}
+		}
+	}
+	for range 2 {
+		if _, err := db.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+
+	// Once: a row without values written later, by a release before this
+	// one after a rollback, is not from before values were kept. A copy
+	// that release made still gets its original's values.
+	want[service("after", envID, nil, nil)] = "NULL false"
+	want[service("copy-after", previewID, pinned, nil)] = pins + " false"
+	if _, err := db.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+// On a schema from before values were kept (0055) every exception is from
+// before them, but a preview's copy is never marked: it approves nothing.
+func TestPremigrateMarksNoCopyBeforeValuesWereKept(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "db", "migrations", "premigrate.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := testdb.New(t)
+	ctx := context.Background()
+	q := func(query string, args ...any) string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow(ctx, query, args...).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	userID := q(`INSERT INTO users (email, name, password_hash) VALUES ('dev@toft.test', 'Dev', 'x') RETURNING id::text`)
+	projectID := q(`INSERT INTO projects (user_id, name) VALUES ($1, 'Shop') RETURNING id::text`, userID)
+	envID := q(`INSERT INTO environments (project_id, name) VALUES ($1, 'staging') RETURNING id::text`, projectID)
+	if _, err := db.Exec(ctx, `ALTER TABLE service_deploy_policy_exceptions DROP COLUMN any_value, DROP COLUMN allowed_values`); err != nil {
+		t.Fatal(err)
+	}
+	service := func(name string, previewOf any) string {
+		id := q(`INSERT INTO services (environment_id, name, source_type, docker_image, preview_of)
+			VALUES ($1, $2, 'docker-image', 'web:1', $3) RETURNING id::text`, envID, name, previewOf)
+		q(`INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules) VALUES ($1, '{host_bind_mount}') RETURNING id::text`, id)
+		return id
+	}
+	service("copy", service("original", nil))
+
+	for range 2 {
+		if _, err := db.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := q(`SELECT string_agg(s.name || ' ' || x.any_value, ', ' ORDER BY s.name)
+		FROM service_deploy_policy_exceptions x JOIN services s ON s.id = x.service_id`); got != "copy false, original true" {
+		t.Errorf("got %s", got)
+	}
+}

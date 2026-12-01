@@ -73,17 +73,46 @@ func TestPostgres_ExceptionValuesAndChecks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "k1", e.AllowedValues[0].Fingerprint)
 
-	// Granted before v0.25.0: no values, any value.
-	_, err = db.Exec(ctx, `UPDATE service_deploy_policy_exceptions SET allowed_values = NULL`)
+	// No values is no value approved (0089), whoever wrote the row, and
+	// the mark of an exception from before v0.25.0 counts only without
+	// values.
+	_, err = db.Exec(ctx, `UPDATE service_deploy_policy_exceptions SET any_value = true`)
+	require.NoError(t, err)
+	e, err = repo.GetException(ctx, serviceID)
+	require.NoError(t, err)
+	assert.False(t, e.AnyValue, "marked, with values")
+	_, err = db.Exec(ctx, `UPDATE service_deploy_policy_exceptions SET allowed_values = NULL, any_value = false`)
+	require.NoError(t, err)
+	e, err = repo.GetException(ctx, serviceID)
+	require.NoError(t, err)
+	assert.False(t, e.AnyValue, "no values and no mark")
+	assert.Nil(t, e.AllowedValues)
+	all, err = repo.ListExceptions(ctx)
+	require.NoError(t, err)
+	assert.False(t, all[serviceID].AnyValue)
+
+	// Granted before v0.25.0, as the upgrade marks it: any value.
+	_, err = db.Exec(ctx, `UPDATE service_deploy_policy_exceptions SET any_value = true`)
 	require.NoError(t, err)
 	e, err = repo.GetException(ctx, serviceID)
 	require.NoError(t, err)
 	assert.True(t, e.AnyValue)
 	assert.Nil(t, e.AllowedValues)
+	all, err = repo.ListExceptions(ctx)
+	require.NoError(t, err)
+	assert.True(t, all[serviceID].AnyValue)
 	require.NoError(t, repo.RepinValues(ctx, serviceID, []string{"k1"}, []string{"k2"}))
 	e, err = repo.GetException(ctx, serviceID)
 	require.NoError(t, err)
 	assert.True(t, e.AnyValue, "an exception for any value stays one")
+
+	// Granting again approves values and ends the mark.
+	_, err = repo.GrantException(ctx, deploypolicy.Grant{ServiceID: serviceID, AllowedRules: []deploypolicy.Rule{composespec.RuleHostBindMount},
+		AllowedValues: []deploypolicy.PinnedValue{value}, Reason: "data", ActorID: userID, Version: deploypolicy.VersionOf(e)})
+	require.NoError(t, err)
+	var marked bool
+	require.NoError(t, db.QueryRow(ctx, `SELECT any_value FROM service_deploy_policy_exceptions`).Scan(&marked))
+	assert.False(t, marked)
 
 	_, err = repo.GetLastCheck(ctx, serviceID)
 	assert.ErrorIs(t, err, deploypolicy.ErrNotFound)

@@ -1006,6 +1006,7 @@ type ServiceDeployPolicyException struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	AllowedValues []byte             `json:"allowed_values"`
+	AnyValue      bool               `json:"any_value"`
 }
 
 type ServiceLatency struct {

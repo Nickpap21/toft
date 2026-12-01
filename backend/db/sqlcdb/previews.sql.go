@@ -41,8 +41,9 @@ WITH f AS (
     INSERT INTO service_shared_volumes (service_id, shared_volume_id, target, read_only)
     SELECT $1, o.shared_volume_id, o.target, o.read_only FROM service_shared_volumes o WHERE o.service_id = $2
 )
-INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, reason, granted_by)
-SELECT $1, o.allowed_rules, o.reason, o.granted_by FROM service_deploy_policy_exceptions o WHERE o.service_id = $2
+INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, reason, granted_by, allowed_values)
+SELECT $1, o.allowed_rules, o.reason, o.granted_by, COALESCE(o.allowed_values, '[]'::jsonb)
+FROM service_deploy_policy_exceptions o WHERE o.service_id = $2
 `
 
 type CopyPreviewServiceRowsParams struct {
@@ -51,7 +52,9 @@ type CopyPreviewServiceRowsParams struct {
 }
 
 // What a trusted preview's copy takes along with it: the original's config
-// files, compose limits, shared volume mounts and deploy-policy exceptions.
+// files, compose limits, shared volume mounts and deploy-policy exception,
+// with the values it approved: none for one granted before values were
+// kept, which covers any value on its own service only (0089).
 func (q *Queries) CopyPreviewServiceRows(ctx context.Context, arg CopyPreviewServiceRowsParams) error {
 	_, err := q.db.Exec(ctx, copyPreviewServiceRows, arg.CopyID, arg.OriginalID)
 	return err

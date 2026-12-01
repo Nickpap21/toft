@@ -37,13 +37,14 @@ LEFT JOIN organizations o ON o.id = CASE WHEN s.scope = 'org' THEN s.scoped_org_
 LEFT JOIN servers sv ON sv.id = s.server_id
 ORDER BY o.name NULLS LAST, p.name NULLS LAST, s.name;
 
--- A service's deploy policy exception, with who granted it. allowed_values
--- is NULL for an exception granted before 0055 (it covers by rule).
+-- A service's deploy policy exception, with who granted it. any_value
+-- marks one granted before 0055, which covers by rule while its
+-- allowed_values is NULL (0089).
 
 -- name: GetPolicyException :one
 SELECT x.service_id::text AS service_id, x.allowed_rules, x.reason, COALESCE(x.granted_by::text, '')::text AS granted_by,
        COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email,
-       x.created_at, x.updated_at, x.allowed_values
+       x.created_at, x.updated_at, x.allowed_values, x.any_value
 FROM service_deploy_policy_exceptions x
 LEFT JOIN users u ON u.id = x.granted_by
 WHERE x.service_id = $1;
@@ -51,7 +52,7 @@ WHERE x.service_id = $1;
 -- name: ListPolicyExceptions :many
 SELECT x.service_id::text AS service_id, x.allowed_rules, x.reason, COALESCE(x.granted_by::text, '')::text AS granted_by,
        COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email,
-       x.created_at, x.updated_at, x.allowed_values
+       x.created_at, x.updated_at, x.allowed_values, x.any_value
 FROM service_deploy_policy_exceptions x
 LEFT JOIN users u ON u.id = x.granted_by;
 
@@ -71,6 +72,7 @@ SET allowed_rules  = EXCLUDED.allowed_rules,
     reason         = EXCLUDED.reason,
     granted_by     = EXCLUDED.granted_by,
     allowed_values = EXCLUDED.allowed_values,
+    any_value      = false,
     updated_at     = NOW();
 
 -- name: RepinPolicyValues :execrows

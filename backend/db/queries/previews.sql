@@ -261,7 +261,9 @@ UPDATE services SET registry_password = $2, git_token = $3, basic_auth_password 
 
 -- name: CopyPreviewServiceRows :exec
 -- What a trusted preview's copy takes along with it: the original's config
--- files, compose limits, shared volume mounts and deploy-policy exceptions.
+-- files, compose limits, shared volume mounts and deploy-policy exception,
+-- with the values it approved: none for one granted before values were
+-- kept, which covers any value on its own service only (0089).
 WITH f AS (
     INSERT INTO service_config_files (service_id, path, content)
     SELECT sqlc.arg(copy_id), o.path, o.content FROM service_config_files o WHERE o.service_id = sqlc.arg(original_id)
@@ -272,8 +274,9 @@ WITH f AS (
     INSERT INTO service_shared_volumes (service_id, shared_volume_id, target, read_only)
     SELECT sqlc.arg(copy_id), o.shared_volume_id, o.target, o.read_only FROM service_shared_volumes o WHERE o.service_id = sqlc.arg(original_id)
 )
-INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, reason, granted_by)
-SELECT sqlc.arg(copy_id), o.allowed_rules, o.reason, o.granted_by FROM service_deploy_policy_exceptions o WHERE o.service_id = sqlc.arg(original_id);
+INSERT INTO service_deploy_policy_exceptions (service_id, allowed_rules, reason, granted_by, allowed_values)
+SELECT sqlc.arg(copy_id), o.allowed_rules, o.reason, o.granted_by, COALESCE(o.allowed_values, '[]'::jsonb)
+FROM service_deploy_policy_exceptions o WHERE o.service_id = sqlc.arg(original_id);
 
 -- name: CopyPreviewComposeLimits :exec
 -- An untrusted copy keeps only the original's compose limits (with the
