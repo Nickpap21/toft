@@ -6,6 +6,137 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
+## 1.2.8 (2026-12-01)
+
+A security fix, Critical: a Compose stack could read the files of the
+server that built it, the panel's secrets among them
+(GHSA-948c-mr64-3pxv). Two more ways past the deploy policy are closed
+with it, and a token in a build's URL is kept out of deploy logs. A
+restarted Traefik is kept only once it answers. No migration. Upgrade
+from 1.2.7.
+
+### What to do
+
+Upgrade first, so that what you replace can't be read again.
+
+If everyone who could deploy a Compose stack that builds was trusted
+with the instance, the upgrade is all. If someone who was not could (a
+developer in any workspace, or someone who could push to a repository
+such a stack builds from), assume the backend's environment was read
+and replace the three secrets in it. On the panel's server, as root:
+
+1. **The session key and the database password.** Make two values,
+   with `openssl rand -hex 32` twice. In `/etc/toft/secrets.env`:
+   - replace the value of `JWT_SECRET` with the first;
+   - replace the value of `POSTGRES_PASSWORD` with the second, and the
+     password inside `DATABASE_URL` (between the second `:` and
+     `@postgres`) with the same.
+
+   Then give the database the second value (`paas_user` is
+   `POSTGRES_USER` in the same file):
+
+   ```sh
+   docker exec paas-postgres psql -U paas_user -d postgres -c "ALTER ROLE paas_user PASSWORD '<the second value>'"
+   ```
+
+   The file alone changes nothing: the backend reads it when it
+   starts, and the database keeps its password in its data, not in the
+   file. Between this command and the next step the running backend
+   can't open new database connections, so go straight on.
+
+2. **The encryption key, and the restart.**
+
+   ```sh
+   sudo toft rotate-encryption-key
+   ```
+
+   It writes a new `ENCRYPTION_KEY` and keeps the old one as
+   `ENCRYPTION_KEY_PREVIOUS`; restarts the backend, which reads the
+   new session key and database password with it and encrypts every
+   stored secret again under the new key; checks that none is left
+   under the old key; removes the old key; and starts a backup if
+   backups are set up. Stored secrets stay readable at every step. If
+   it stops part-way, run it again: it resumes.
+
+3. **Afterwards.** Everyone signs in again: a session signed with the
+   old key no longer verifies. API keys keep working. Store the
+   recovery kit again (**Instance → Overview**, **Show kit**, then
+   **Mark as stored**): it holds the new encryption key. Backups from
+   before the rotation restore with the old kit.
+
+4. **If the panel's server has a backup destination.** Its settings
+   are a file in the data folder (`backup/backup.env` under
+   `/var/paas`), which the backend container mounts, so the same read
+   reaches it. It holds the backup repository's address, its password
+   and the storage's access key. Make a new access key with your
+   storage provider and delete the old one. For a new repository
+   password, use **Stop backups** and set the destination up again
+   with another bucket, then store the recovery kit again.
+
+If a stack's build context carried a token in its URL, treat that
+token as read by the workspace's members and replace it.
+
+### Before upgrading
+
+Each of these is refused at the stack's next deploy, not at the
+upgrade; what runs keeps running.
+
+- **A build from a URL needs an exception.** A build context, an
+  additional context or a Dockerfile fetched from the network
+  (`https://`, `git://`, `ssh://`, `git@`, `github.com/`) waits for an
+  instance operator to grant `remote_build_context`, per URL. The
+  operator sees the URL without its login and query string; the
+  approval is of the URL as written.
+- **`PWD` is the platform's.** A stack that reads `${PWD}` is refused,
+  and a service or environment can't set a variable of that name.
+  Write the path relative to the Compose file.
+- **An `include` or `extends` file with a `:` in its name**, or
+  starting with `github.com/`, is refused: Compose fetches those.
+- **A `${` left in a build context, an additional context or a
+  Dockerfile path** (written `$${…}`, or the value of a variable) is
+  refused. Build arguments and an inline Dockerfile keep theirs.
+- Deploy logs show a URL's query string as `?…`, earlier deploys'
+  logs too.
+
+### Security
+
+- **A Compose stack can't name the server's own files as a build
+  context** (Critical, GHSA-948c-mr64-3pxv). The deploy policy left a
+  build context or an additional context written with a scheme
+  unchecked, on the reading that the builder fetches it from the
+  network. Compose reads `cwd://` and `oci-layout://` on the machine
+  it runs on: on the panel's server that is Toft's backend container,
+  as root, whose environment holds the session key, the encryption
+  key and the database password. Anyone who could deploy a Compose
+  stack that builds could copy them into an image. Every scheme is
+  now refused unless Compose fetches it from the network, and those
+  need an exception. Not affected: a preview opened with an API key,
+  and services that aren't Compose stacks.
+- **`PWD` can't tell the policy one thing and the server another.**
+  Compose sets `PWD` itself, so `${PWD:+host}` was empty when the
+  policy read the stack and `host` when it ran. `PWD` is reserved.
+- **An `include` or `extends` file Compose would fetch is refused.**
+  A repository holding a file of the same name had the policy read
+  the file and the server run what was fetched.
+- **A build path holds nothing the build would evaluate**: a second
+  layer. Compose's builder evaluates `${…}` in a build path after the
+  policy has read it as text.
+- **A token in a URL stays out of what members read.** A build prints
+  the address it fetches, so a token in a build context's URL was in
+  the deploy's log and a failed deploy's error. A URL's login and
+  query string are now kept out of the log, the error, the commit
+  check, alerts and the deploy policy's screens.
+
+### Servers
+
+- **A restarted Traefik is kept only once it answers its ping**, on
+  the container's own loopback; one that starts and doesn't answer in
+  20 seconds is replaced by the one that ran. Each Traefik Toft
+  started restarts once at its server's next provisioning run, to
+  turn the ping on (#69).
+- **The old Traefik is put back even when the run that restarted it
+  was cancelled**: the put-back has a minute of its own (#70).
+
 ## 1.2.7 (2026-12-01)
 
 A security fix for an instance with previews on and a deploy-policy
