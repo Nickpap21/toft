@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -342,4 +344,55 @@ esac`)
 		assert.Error(t, err, c.name)
 		assert.Equal(t, "the end of the log\n", string(out), c.name)
 	}
+}
+
+// endedHost is a server whose caller gives up while the new Traefik is
+// waited for: from then on a command under the caller's context fails.
+type endedHost struct {
+	cancel   context.CancelFunc
+	cmds     []string
+	deadline bool // the put-back ran under a deadline
+}
+
+func (h *endedHost) Exec(ctx context.Context, cmd string) (string, error) {
+	if cmd == traefikAnswers {
+		h.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if strings.Contains(cmd, "docker rename paas-traefik-old paas-traefik") {
+		_, h.deadline = ctx.Deadline()
+	}
+	h.cmds = append(h.cmds, cmd)
+	return "", nil
+}
+
+func (h *endedHost) ExecInput(ctx context.Context, cmd string, _ io.Reader) (string, error) {
+	return h.Exec(ctx, cmd)
+}
+
+func (h *endedHost) ExecStream(ctx context.Context, cmd string, _ func(string)) error {
+	_, err := h.Exec(ctx, cmd)
+	return err
+}
+
+// The old Traefik is put back on a context of its own, with a deadline: a
+// run that was cancelled, or ran out of time, while the new one was waited
+// for must not leave the server without its Traefik.
+func TestStartTraefikPutsTheOldOneBackAfterItsCallersContextEnded(t *testing.T) {
+	cmd, _, err := traefikConfig("ops@example.com", nil, false)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &endedHost{cancel: cancel}
+	var lines []string
+	err = startTraefik(shellFor(ctx, h), cmd, nil, false, func(l string) { lines = append(lines, l) })
+	require.ErrorIs(t, err, context.Canceled)
+	require.Error(t, ctx.Err(), "the caller's context ended")
+	assert.True(t, slices.ContainsFunc(h.cmds, func(c string) bool {
+		return strings.Contains(c, "docker rename paas-traefik-old paas-traefik && docker start paas-traefik")
+	}), "the put-back ran: %q", h.cmds)
+	assert.True(t, h.deadline, "under a deadline of its own")
+	assert.Contains(t, lines, "The Traefik that ran before is running again")
 }
