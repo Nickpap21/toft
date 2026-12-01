@@ -441,6 +441,8 @@ func traefikConfig(acmeEmail string, dns *DNSConfig, files bool) (cmd, hash stri
   --accesslog=true \
   --accesslog.bufferingsize=100 \
   `+traefikMetricsEntrypoint+` \
+  --ping=true \
+  --ping.entrypoint=metrics \
   --metrics.prometheus=true \
   --metrics.prometheus.entrypoint=metrics \
   --metrics.prometheus.addServicesLabels=true \
@@ -550,15 +552,24 @@ func ensureTraefik(sc shell, acmeEmail string, dns *DNSConfig, syncRoutes func()
 	return startTraefik(sc, cmd, dns, files, logFn)
 }
 
-// traefikStayedUp fails, with the end of Traefik's log, unless paas-traefik
-// is running three seconds after its start and was never restarted.
-const traefikStayedUp = `sleep 3; test "$(docker inspect --format '{{.State.Running}}{{.RestartCount}}' paas-traefik 2>/dev/null)" = true0 || { docker logs --tail 5 paas-traefik 2>&1; false; }`
+// traefikAnswers fails, with the end of Traefik's log, unless paas-traefik
+// answers its ping within 20 tries a second apart and was never restarted:
+// it stops waiting as soon as the container has exited or been restarted,
+// since the routes wait with it, and no docker call may hang. Ping is on
+// the metrics entrypoint, which only Traefik's own container reaches.
+const traefikAnswers = `i=0; ok=
+while [ "$i" -lt 20 ]; do
+  [ "$(timeout 5 docker inspect --format '{{.State.Running}}{{.RestartCount}}' paas-traefik 2>/dev/null)" = true0 ] || break
+  timeout 5 docker exec paas-traefik wget -qO /dev/null -T 2 http://127.0.0.1:` + hoststats.LatencyPort + `/ping 2>/dev/null && { ok=1; break; }
+  i=$((i+1)); sleep 1
+done
+[ -n "$ok" ] || { docker logs --tail 5 paas-traefik 2>&1; false; }`
 
 // startTraefik writes Traefik's files, then replaces any paas-traefik
 // container with one started by cmd (traefikConfig). The two can't hold
 // ports 80 and 443 at once, so the old one is stopped and kept as
-// paas-traefik-old until the new one has stayed up, and started again when
-// it hasn't: a start that fails costs the routes a pause, not Traefik.
+// paas-traefik-old until the new one answers its ping, and started again when
+// it doesn't: a start that fails costs the routes a pause, not Traefik.
 func startTraefik(sc shell, cmd string, dns *DNSConfig, files bool, logFn func(string)) error {
 	logFn("Writing Traefik dynamic config...")
 	if _, err := sc.Exec("mkdir -p " + traefikRoutesDir); err != nil {
@@ -589,7 +600,7 @@ func startTraefik(sc shell, cmd string, dns *DNSConfig, files bool, logFn func(s
 	if err == nil {
 		// docker run -d succeeds for a Traefik that exits on its arguments.
 		var log string
-		log, err = sc.Exec(traefikStayedUp)
+		log, err = sc.Exec(traefikAnswers)
 		out += "\n" + log
 	}
 	if trimmed := strings.TrimSpace(out); trimmed != "" {

@@ -2,6 +2,9 @@ package server
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,7 +125,6 @@ func TestTraefikConfigHash(t *testing.T) {
 	cmd, _, err := traefikConfig("ops@example.com", dns("s3cret"), false)
 	require.NoError(t, err)
 	assert.NotContains(t, cmd, "s3cret")
-	assert.NotContains(t, cmd, "--ping", "nothing uses ping on a remote server, and it would answer every app network")
 
 	_, _, err = traefikConfig("ops@example.com", &DNSConfig{Provider: "bad provider;", Credentials: map[string]string{"X": "y"}}, false)
 	assert.Error(t, err)
@@ -206,6 +208,15 @@ func TestTraefikMetricsAreOnTheContainersLoopbackOnly(t *testing.T) {
 		}
 		assert.Equal(t, traefikMetricsEntrypoint, "--entrypoints.metrics.address=127.0.0.1:"+hoststats.LatencyPort)
 
+		// Ping, which startTraefik waits for, answers there too and
+		// nowhere else: on Traefik's default entrypoint (:8080) it would
+		// answer every app network.
+		assert.Contains(t, cmd, "--ping=true ", "files=%v", files)
+		assert.Contains(t, cmd, "--ping.entrypoint=metrics ", "files=%v", files)
+		assert.Equal(t, 1, strings.Count(cmd, "--ping.entrypoint="), "files=%v", files)
+		assert.NotContains(t, cmd, "--ping.manualrouting")
+		assert.Contains(t, traefikAnswers, "timeout 5 docker exec paas-traefik wget -qO /dev/null -T 2 http://127.0.0.1:"+hoststats.LatencyPort+"/ping")
+
 		// Published: only 80, 443 and, where the agent writes the routes,
 		// the API's port on the host's loopback. Nothing on the host's
 		// network either.
@@ -259,15 +270,15 @@ func TestStartTraefikRemovesTheOldAccessLog(t *testing.T) {
 	}
 }
 
-// The old Traefik is stopped, not removed, until the new one has stayed
-// up, and is started again when the new one doesn't start or exits at
-// once: a failed start never leaves a server without its Traefik.
+// The old Traefik is stopped, not removed, until the new one answers its
+// ping, and is started again when the new one doesn't start, exits or
+// never answers: a failed start never leaves a server without its Traefik.
 func TestStartTraefikPutsTheOldOneBackWhenTheNewOneFails(t *testing.T) {
 	cmd, _, err := traefikConfig("ops@example.com", nil, false)
 	require.NoError(t, err)
 	const keep, back, remove = "docker rename paas-traefik paas-traefik-old", "docker rename paas-traefik-old paas-traefik && docker start paas-traefik", "docker rm -f paas-traefik-old"
 
-	for _, failing := range []string{"docker run -d", traefikStayedUp} {
+	for _, failing := range []string{"docker run -d", traefikAnswers} {
 		sc := &fakeShell{fails: func(c string) bool { return strings.HasPrefix(c, failing) }}
 		var lines []string
 		err := startTraefik(sc, cmd, nil, false, func(l string) { lines = append(lines, l) })
@@ -281,6 +292,54 @@ func TestStartTraefikPutsTheOldOneBackWhenTheNewOneFails(t *testing.T) {
 	sc := &fakeShell{}
 	require.NoError(t, startTraefik(sc, cmd, nil, false, func(string) {}))
 	removed := slices.IndexFunc(sc.cmds, func(c string) bool { return strings.HasPrefix(c, remove) })
-	assert.Less(t, indexOf(sc.cmds, traefikStayedUp), removed, "removed only once the new one stayed up")
+	assert.Less(t, indexOf(sc.cmds, traefikAnswers), removed, "removed only once the new one answered")
 	assert.Equal(t, -1, indexOf(sc.cmds, back))
+}
+
+// The wait itself, in a real sh with docker, timeout and sleep stubbed: it
+// ends on the first answer, at once for a container that exited or was
+// restarted, and after 20 tries for one that never answers, with the end of
+// Traefik's log each time it fails. Every docker call is under a timeout:
+// one that hangs would hold the routes with it.
+func TestTraefikAnswersWaitsForThePing(t *testing.T) {
+	dir := t.TempDir()
+	stub := func(name, script string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755))
+	}
+	stub("sleep", "")
+	stub("timeout", `[ "$1" = 5 ] && shift && TIMED=1 exec "$@"`)
+	stub("docker", `[ -n "$TIMED" ] || [ "$1" = logs ] || { echo "docker $1 without a timeout"; exit 2; }
+case "$1" in
+inspect) cat `+dir+`/state ;;
+exec) echo x >> `+dir+`/tries; [ "$(wc -l < `+dir+`/tries)" -ge "$(cat `+dir+`/answers)" ] ;;
+logs) echo "the end of the log" ;;
+esac`)
+
+	for _, c := range []struct {
+		name, state, answers string
+		ok                   bool
+		tries                int
+	}{
+		{"answers on its third try", "true0", "3", true, 3},
+		{"exited", "false0", "1", false, 0},
+		{"restarted", "true1", "1", false, 0},
+		{"never answers", "true0", "99", false, 20},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "state"), []byte(c.state), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "answers"), []byte(c.answers), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "tries"), nil, 0o644))
+		cmd := exec.Command("sh", "-c", traefikAnswers)
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		tries, readErr := os.ReadFile(filepath.Join(dir, "tries"))
+		require.NoError(t, readErr)
+		assert.Equal(t, c.tries, len(tries)/2, "%s: %s", c.name, out)
+		if c.ok {
+			assert.NoError(t, err, "%s: %s", c.name, out)
+			assert.Empty(t, string(out), c.name)
+			continue
+		}
+		assert.Error(t, err, c.name)
+		assert.Equal(t, "the end of the log\n", string(out), c.name)
+	}
 }
