@@ -31,7 +31,7 @@ CGROUP=${TOFT_BUILDER_CGROUP:-}
 CACHE=$TOFT_BUILDER_CACHE
 
 docker buildx version >/dev/null 2>&1 ||
-	refuse 20 "Docker's buildx plugin is missing on this server: install docker-buildx-plugin, then deploy again."
+	refuse 20 "Docker's buildx plugin is missing on this server, though Toft puts its own there before a build: deploy again, and install docker-buildx-plugin if it says this again."
 
 # The network: Toft's, a bridge of that name, IPv4 only. One that differs
 # is refused, never joined and never changed.

@@ -58,6 +58,9 @@ type fakeHost struct {
 	// firewall answers a build's question of the server's firewall (nil:
 	// it is loaded).
 	firewall func() (string, error)
+	// plugins answers the script that puts Toft's Compose and buildx on
+	// the server, asked (check) or run (nil: it has them).
+	plugins func(check bool) (string, error)
 }
 
 func (f *fakeHost) SubsystemStream(ctx context.Context, name string, stdin io.Reader, lineFn func(string)) error {
@@ -85,6 +88,18 @@ func (f *fakeHost) Exec(ctx context.Context, cmd string) (string, error) {
 	if strings.Contains(cmd, "mktemp -d /tmp/paas-docker-") {
 		return testDockerConfig + "\n", nil
 	}
+	// A build and a compose deploy put Toft's Compose and buildx on the
+	// server first.
+	if strings.Contains(cmd, pluginsScript) {
+		check := strings.Contains(cmd, pluginsCheck)
+		if f.plugins == nil {
+			if !check {
+				return "", errors.New("the script ran on a server that has the plugins")
+			}
+			return "pinned\n", nil
+		}
+		return f.plugins(check)
+	}
 	// A build asks the server's firewall first.
 	if strings.HasPrefix(cmd, builder.FirewallChain) {
 		if f.firewall == nil {
@@ -107,6 +122,14 @@ func (f *fakeHost) Exec(ctx context.Context, cmd string) (string, error) {
 }
 
 const testDockerConfig = "/tmp/paas-docker-abc"
+
+// pluginsScript is how the command that runs dockerplugins' script on a
+// server starts: the script is quoted whole after it.
+const pluginsScript = "sh -c 'compose_version="
+
+// pluginsCheck is how that command goes on after the script when it only
+// asks.
+const pluginsCheck = "' sh check 2>"
 
 func (f *fakeHost) ExecInput(ctx context.Context, cmd string, stdin io.Reader) (string, error) {
 	in, _ := io.ReadAll(stdin)
@@ -1056,9 +1079,10 @@ func TestRemoteNixpacksBuildIsToftsOwn(t *testing.T) {
 	var seq []string
 	for _, c := range h.recorded() {
 		if strings.Contains(c.cmd, "nixpacks") || strings.Contains(c.cmd, "docker") {
-			// ensure.sh is quoted whole in its command: up to the script.
-			if strings.Contains(c.cmd, "TOFT_BUILDER=") {
-				c.cmd = strings.SplitAfter(c.cmd, " sh -c ")[0]
+			// ensure.sh is quoted whole in its command, and so is the
+			// script of the pinned plugins: up to the script.
+			if strings.Contains(c.cmd, "TOFT_BUILDER=") || strings.Contains(c.cmd, pluginsScript) {
+				c.cmd = strings.SplitAfter(c.cmd, "sh -c ")[0]
 			}
 			seq = append(seq, c.cmd)
 		}
@@ -1068,6 +1092,8 @@ func TestRemoteNixpacksBuildIsToftsOwn(t *testing.T) {
 		probe.cmd,
 		"e=$(mktemp) && { " + remoteCleanEnvPrefix + "nixpacks plan '/tmp/paas-build-abc' '--env' 'TOFT_GIT_SHA=abc' 2>\"$e\"; s=$?; [ $s = 0 ] || cat \"$e\"; rm -f \"$e\"; exit $s; }",
 		remoteCleanEnvPrefix + "nixpacks build '/tmp/paas-build-abc' --out '/tmp/paas-build-abc' --cache-key " + testServiceID + " '--env' 'TOFT_GIT_SHA=abc' 2>&1",
+		// The Compose and buildx Toft pins, before the first docker command.
+		"e=$(mktemp) && { " + remoteCleanEnvPrefix + "sh -c ",
 		`d=$(mktemp -d /tmp/paas-docker-XXXXXX) && ln -s "$HOME/.docker/cli-plugins" "$d/cli-plugins" && echo "$d"`,
 		// The builder is made sure of on the server, then the build runs on it.
 		"e=$(mktemp) && { " + remoteCleanEnvPrefix + "DOCKER_CONFIG=/tmp/paas-docker-abc TOFT_BUILDER=toft-build TOFT_BUILDER_BRIDGE=toft-ubuild TOFT_BUILDER_IMAGE=" + builder.Image +

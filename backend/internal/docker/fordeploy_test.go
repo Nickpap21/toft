@@ -178,6 +178,11 @@ func TestTheFirewallIsAskedBeforeEveryBuild(t *testing.T) {
 		require.ErrorIs(t, o.dockerBuild(ctx, testImageTag, nil, nil, "", "/tmp/paas-build-abc", func(string) {}), tc.want, name)
 		require.ErrorIs(t, up(o), tc.want, name)
 		for _, c := range h.recorded() {
+			// The plugins' script is quoted whole in its command: Toft's own
+			// text, which builds and starts nothing whatever its words.
+			if strings.Contains(c.cmd, pluginsScript) {
+				continue
+			}
 			assert.NotContains(t, c.cmd, "TOFT_BUILDER=", "%s: no builder is made", name)
 			assert.False(t, strings.Contains(c.cmd, " build ") || strings.Contains(c.cmd, " up "), "%s: ran without the firewall: %s", name, c.cmd)
 		}

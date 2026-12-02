@@ -1,6 +1,7 @@
-# The Docker Compose and buildx every panel image ships and CI tests with:
-# upstream's release binaries, by sha256 (amd64 is x86_64, arm64 aarch64).
-# The Dockerfile beside this file and scripts/docker-plugin.sh read it, and
+# The Docker Compose and buildx every panel image ships, CI tests with and
+# Toft installs on the servers it deploys to: upstream's release binaries,
+# by sha256 (amd64 is x86_64, arm64 aarch64). backend/Dockerfile,
+# scripts/docker-plugin.sh and the package beside this file read it, and
 # nothing else names a version or a sum. To move a pin: the version, and
 # both sums from the release's checksums.txt; CI's daily run says when one
 # is behind (compose-newest). Plain name=value lines, read by sh and bash.

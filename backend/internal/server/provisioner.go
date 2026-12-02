@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Nickpap21/toft/backend/internal/dockerplugins"
 	"github.com/Nickpap21/toft/backend/internal/hoststats"
 	"github.com/Nickpap21/toft/backend/internal/rollout"
 )
@@ -103,7 +104,8 @@ type provisionOpts struct {
 
 // provision runs an idempotent setup on the server behind sc:
 //  0. Refuse a server that misses one of D-29's requirements
-//  1. Install Docker (if missing)
+//  1. Install Docker (if missing), and the Docker Compose and buildx Toft
+//     pins (if they aren't the ones there)
 //  2. Under isolated app networks, give a fresh Docker the app address pool
 //  3. Create paas-network, the proxy's own network (if missing)
 //  4. Start a per-server Traefik container with Let's Encrypt ACME (if not running)
@@ -130,6 +132,9 @@ func provision(sc shell, opts provisionOpts, logFn func(string)) (warnings []str
 	logFn("Requirements met: " + req.summary())
 	if err := ensureDocker(sc, logFn); err != nil {
 		return nil, fmt.Errorf("Docker install: %w", err)
+	}
+	if err := ensureDockerPlugins(sc, logFn); err != nil {
+		return nil, fmt.Errorf("Docker Compose and buildx: %w", err)
 	}
 	if opts.AppNetworksIsolated {
 		if err := ensureAddressPool(sc, opts.AddressPool, logFn); err != nil {
@@ -245,6 +250,29 @@ func ensureDocker(sc shell, logFn func(string)) error {
 	if out, _ := sc.Exec("docker --version 2>&1"); !strings.Contains(out, "Docker version") {
 		return fmt.Errorf("Docker isn't there after its install script ran (docker --version: %q)", strings.TrimSpace(out))
 	}
+	return nil
+}
+
+// ensureDockerPlugins puts the Docker Compose and buildx Toft pins in
+// root's plugin directory, where every docker command of Toft's finds them
+// before the packages Docker's install brought (dockerplugins' install.sh,
+// which the server's builds and compose deploys run again). A server that
+// has both is left as it is; one that can't get them isn't provisioned.
+func ensureDockerPlugins(sc shell, logFn func(string)) error {
+	pin, err := dockerplugins.Pinned()
+	if err != nil {
+		return err
+	}
+	versions := "Docker Compose " + pin.Compose + " and buildx " + pin.Buildx
+	script := "sh -c " + shellQuote(pin.Install())
+	if out, _ := sc.Exec(script + " sh check 2>/dev/null"); out == "pinned" {
+		logFn(versions + " already installed")
+		return nil
+	}
+	if err := sc.ExecStream(script+" 2>&1", logFn); err != nil {
+		return err
+	}
+	logFn(versions + " installed for Toft's builds and deploys")
 	return nil
 }
 

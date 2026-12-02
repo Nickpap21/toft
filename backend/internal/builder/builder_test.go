@@ -246,7 +246,7 @@ func TestRunRunsAComposeUpOnTheBuilder(t *testing.T) {
 // nothing is built and the error is the script's own words.
 func TestRunBuildsNothingWhenTheBuilderIsRefused(t *testing.T) {
 	for _, words := range []string{
-		"Docker's buildx plugin is missing on this server: install docker-buildx-plugin, then deploy again. (exit status 20)",
+		"Docker's buildx plugin is missing on this server, though Toft puts its own there before a build: deploy again, and install docker-buildx-plugin if it says this again. (exit status 20)",
 		"The network toft-build on this server isn't the one Toft makes for builds. Remove or rename it, then deploy again. (exit status 21)",
 		"Couldn't create the build network toft-build: no space (exit status 22)",
 		"Couldn't start the builder toft-build: pull access denied (exit status 23)",
@@ -369,7 +369,7 @@ func TestFirstUpBuildsOnlyWithAComposeThatKeepsVariablesFromTheBuild(t *testing.
 	for name, v := range refused {
 		h := &fakeHost{output: builds, compose: v}
 		err := FirstUp(context.Background(), h, walled(Trusted), testConfig, project, nil, func(string) {})
-		require.ErrorContains(t, err, "Upgrade docker-compose-plugin, then deploy again", name)
+		require.ErrorContains(t, err, "Toft puts the Compose it pins on a server before a deploy: deploy again, and upgrade docker-compose-plugin if it says this again", name)
 		assert.ErrorContains(t, err, "2.38.0 to 2.39.2", name)
 		assert.Len(t, h.calls, 2, "%s: the stack's reading and the version, no builder and no up", name)
 		assert.Empty(t, h.asked, "%s: the firewall isn't asked for a build that won't run", name)

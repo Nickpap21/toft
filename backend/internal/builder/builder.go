@@ -293,7 +293,7 @@ func composeBuilds(ctx context.Context, h Host, env []string) error {
 	} else if major != 2 || minor != 38 && (minor != 39 || patch > 2) {
 		return nil
 	}
-	const refusal = "this server's Docker Compose (%s) can't build a stack here: 2.38.0 to 2.39.2 give the build the service's variables as its own settings, and a version that can't be read is treated as one of them. Upgrade docker-compose-plugin, then deploy again"
+	const refusal = "this server's Docker Compose (%s) can't build a stack here: 2.38.0 to 2.39.2 give the build the service's variables as its own settings, and a version that can't be read is treated as one of them. Toft puts the Compose it pins on a server before a deploy: deploy again, and upgrade docker-compose-plugin if it says this again"
 	if err != nil {
 		return fmt.Errorf(refusal+": %w", read, err)
 	}
