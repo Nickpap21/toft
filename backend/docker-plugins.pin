@@ -1,0 +1,12 @@
+# The Docker Compose and buildx every panel image ships and CI tests with:
+# upstream's release binaries, by sha256 (amd64 is x86_64, arm64 aarch64).
+# The Dockerfile beside this file and scripts/docker-plugin.sh read it, and
+# nothing else names a version or a sum. To move a pin: the version, and
+# both sums from the release's checksums.txt; CI's daily run says when one
+# is behind (compose-newest). Plain name=value lines, read by sh and bash.
+compose_version=5.7.2
+compose_sum_amd64=e14235d9c622c5bd57eb8adeed4a0f7308c7f3862e6812dd843f6fe27f1307cc
+compose_sum_arm64=e3afd91588e494ff309fced4ad40c5fa93ababe54c1c2eeffe90865719d8d0db
+buildx_version=0.38.1
+buildx_sum_amd64=e25d5cd675092bb5d1d03632fdc46cdf3fede7b514dc5f023a105e00d3ce5ad4
+buildx_sum_arm64=3b83b3731916ba433feccaaa689fe5bcdc81c641d92c8e6c2ea865dfa141c97a
