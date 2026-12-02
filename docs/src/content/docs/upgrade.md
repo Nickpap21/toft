@@ -155,5 +155,7 @@ run it again and it resumes.
 
 Afterwards, store the recovery kit again (**Instance → Overview**, **Show kit**, then
 **Mark as stored**): it holds the key, and Toft shows the stored one as out of date
-until you do. Backups made before the rotation restore with the old kit. See
+until you do. Keep the old kit while backups made before the rotation exist: a
+restore takes a repository's latest backup, so an earlier one restores with the
+old kit only after the later ones are removed from the repository with restic. See
 [Backups and restore](/toft/guide/backups/).
