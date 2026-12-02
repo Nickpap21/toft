@@ -61,17 +61,26 @@ and replace the three secrets in it. On the panel's server, as root:
 3. **Afterwards.** Everyone signs in again: a session signed with the
    old key no longer verifies. API keys keep working. Store the
    recovery kit again (**Instance → Overview**, **Show kit**, then
-   **Mark as stored**): it holds the new encryption key. Backups from
-   before the rotation restore with the old kit.
+   **Mark as stored**): it holds the new encryption key, and the
+   backup step 2 made opens only with it. Keep the old kit while
+   backups from before the rotation exist. The installer restores a
+   repository's latest backup, so an earlier one restores with the old
+   kit only after the later ones are removed from the repository with
+   restic.
 
 4. **If the panel's server has a backup destination.** Its settings
    are a file in the data folder (`backup/backup.env` under
    `/var/paas`), which the backend container mounts, so the same read
    reaches it. It holds the backup repository's address, its password
    and the storage's access key. Make a new access key with your
-   storage provider and delete the old one. For a new repository
-   password, use **Stop backups** and set the destination up again
-   with another bucket, then store the recovery kit again.
+   storage provider, enter it and its secret key under **Settings →
+   Backups** (the same endpoint and bucket: the repository password
+   stays), then delete the old key; backups fail while the panel has
+   only the deleted one. For a new repository password, use **Stop
+   backups** and set the destination up again with another bucket.
+   Either way, store the recovery kit again. A kit stored earlier
+   names the deleted access key: to restore with it, write the new
+   one on its `Access key:` line first.
 
 If a stack's build context carried a token in its URL, treat that
 token as read by the workspace's members and replace it.
