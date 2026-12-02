@@ -88,8 +88,8 @@ upgrade; what runs keeps running.
   operator sees the URL without its login and query string; the
   approval is of the URL as written.
 - **`PWD` is the platform's.** A stack that reads `${PWD}` is refused,
-  and a service or environment can't set a variable of that name.
-  Write the path relative to the Compose file.
+  and so is the deploy of a stack whose service or environment has a
+  variable of that name. Write the path relative to the Compose file.
 - **An `include` or `extends` file with a `:` in its name**, or
   starting with `github.com/`, is refused: Compose fetches those.
 - **A `${` left in a build context, an additional context or a
