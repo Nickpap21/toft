@@ -107,10 +107,15 @@ func getService(c *call) (any, error) {
 		return nil, c.apiError(st, doms)
 	}
 	domains := make([]map[string]any, 0)
+	hostnames := map[any]any{} // id → hostname: a redirect names its target
+	for _, dv := range list(data(doms)) {
+		hostnames[obj(dv)["id"]] = obj(dv)["hostname"]
+	}
 	for _, dv := range list(data(doms)) {
 		d := obj(dv)
 		domains = append(domains, map[string]any{"hostname": d["hostname"], "status": d["status"], "tls_enabled": d["tls_enabled"],
-			"temporary": d["temporary"], "routed_at": d["routed_at"], "certificate_at": d["certificate_at"]})
+			"temporary": d["temporary"], "routed_at": d["routed_at"], "certificate_at": d["certificate_at"],
+			"redirect_to": hostnames[d["redirect_to"]], "redirect_permanent": d["redirect_permanent"]})
 	}
 	return map[string]any{"service": data(body), "deployments": data(deps), "domains": domains}, nil
 }

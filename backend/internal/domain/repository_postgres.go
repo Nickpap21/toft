@@ -26,32 +26,133 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	}
 }
 
-func (r *PostgresRepository) Create(ctx context.Context, serviceID, createdBy string, input CreateInput) (*Domain, error) {
+func (r *PostgresRepository) Create(ctx context.Context, serviceID, createdBy string, input CreateInput, check func([]Domain) error) (*Domain, error) {
 	parsedServiceID, err := uuid.Parse(serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid service id %q: %w", serviceID, err)
 	}
+	service := pgtype.UUID{Bytes: parsedServiceID, Valid: true}
 
 	var by pgtype.UUID
 	if u, err := uuid.Parse(createdBy); err == nil {
 		by = pgtype.UUID{Bytes: u, Valid: true}
 	}
-	row, err := r.queries.SaveNewDomain(ctx, sqlcdb.SaveNewDomainParams{
-		ServiceID:  pgtype.UUID{Bytes: parsedServiceID, Valid: true},
-		Hostname:   input.Hostname,
-		TlsEnabled: input.TLSEnabled,
-		CreatedBy:  by,
-	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "domains_hostname_key" {
-		return nil, ErrHostnameTaken
+	save := func(q *sqlcdb.Queries) (*Domain, error) {
+		to, err := redirectTarget(input.RedirectTo)
+		if err != nil {
+			return nil, err
+		}
+		row, err := q.SaveNewDomain(ctx, sqlcdb.SaveNewDomainParams{
+			ServiceID:         service,
+			Hostname:          input.Hostname,
+			TlsEnabled:        input.TLSEnabled,
+			CreatedBy:         by,
+			RedirectTo:        to,
+			RedirectPermanent: input.RedirectPermanent,
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "domains_hostname_key" {
+			return nil, ErrHostnameTaken
+		}
+		if err := redirectRefused(err); err != nil {
+			return nil, fmt.Errorf("SaveNewDomain: %w", err)
+		}
+		d := mapDBDomainToDomain(row)
+		return &d, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("SaveNewDomain: %w", err)
+	if input.RedirectTo == nil {
+		return save(r.queries)
 	}
+	return r.locked(ctx, service, check, save)
+}
 
-	d := mapDBDomainToDomain(row)
-	return &d, nil
+func (r *PostgresRepository) SetRedirect(ctx context.Context, serviceID, id string, input RedirectInput, check func([]Domain) error) (*Domain, error) {
+	parsedServiceID, err := uuid.Parse(serviceID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid service id %q: %w", serviceID, err)
+	}
+	parsedID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	service := pgtype.UUID{Bytes: parsedServiceID, Valid: true}
+	return r.locked(ctx, service, check, func(q *sqlcdb.Queries) (*Domain, error) {
+		to, err := redirectTarget(input.RedirectTo)
+		if err != nil {
+			return nil, err
+		}
+		row, err := q.SetDomainRedirect(ctx, sqlcdb.SetDomainRedirectParams{
+			RedirectTo:        to,
+			RedirectPermanent: input.RedirectPermanent,
+			ID:                pgtype.UUID{Bytes: parsedID, Valid: true},
+			ServiceID:         service,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		if err := redirectRefused(err); err != nil {
+			return nil, fmt.Errorf("SetDomainRedirect: %w", err)
+		}
+		d := mapDBDomainToDomain(row)
+		return &d, nil
+	})
+}
+
+// locked runs check on the service's domains, then write, in one
+// transaction holding the service's redirect lock (LockServiceRedirects):
+// two changes to one service's redirects run one after the other, each
+// seeing the other's domains, the ones just added included.
+func (r *PostgresRepository) locked(ctx context.Context, service pgtype.UUID, check func([]Domain) error, write func(*sqlcdb.Queries) (*Domain, error)) (*Domain, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck — a no-op after Commit
+	q := sqlcdb.New(tx)
+	if err := q.LockServiceRedirects(ctx, service); err != nil {
+		return nil, fmt.Errorf("LockServiceRedirects: %w", err)
+	}
+	rows, err := q.ListServiceRedirects(ctx, service)
+	if err != nil {
+		return nil, fmt.Errorf("ListServiceRedirects: %w", err)
+	}
+	domains := make([]Domain, 0, len(rows))
+	for _, row := range rows {
+		domains = append(domains, Domain{ID: uuidString(row.ID), Hostname: row.Hostname, RedirectTo: uuidPtr(row.RedirectTo)})
+	}
+	if err := check(domains); err != nil {
+		return nil, err
+	}
+	d, err := write(q)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return d, nil
+}
+
+// redirectTarget is a redirect's target id as a column (nil: none).
+func redirectTarget(id *string) (pgtype.UUID, error) {
+	if id == nil {
+		return pgtype.UUID{}, nil
+	}
+	u, err := uuid.Parse(*id)
+	if err != nil {
+		return pgtype.UUID{}, ErrRedirectTargetInvalid
+	}
+	return pgtype.UUID{Bytes: u, Valid: true}, nil
+}
+
+// redirectRefused is err, or ErrRedirectTargetInvalid when the foreign key
+// refused the target: deleted since check, or another service's.
+func redirectRefused(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "domains_redirect_to_fkey" {
+		return ErrRedirectTargetInvalid
+	}
+	return err
 }
 
 func (r *PostgresRepository) ListByService(ctx context.Context, serviceID string) ([]Domain, error) {
@@ -80,6 +181,9 @@ func (r *PostgresRepository) ListByService(ctx context.Context, serviceID string
 
 			CertificateAt: timePtr(row.CertificateAt),
 			Temporary:     IsTemporary(row.Hostname),
+
+			RedirectTo:        uuidPtr(row.RedirectTo),
+			RedirectPermanent: row.RedirectPermanent,
 		}
 	}
 
@@ -100,6 +204,7 @@ func (r *PostgresRepository) ListByOrg(ctx context.Context, orgID string) ([]Wor
 		out = append(out, WorkspaceDomain{
 			ID: uuidString(row.ID), Hostname: row.Hostname, CreatedAt: row.CreatedAt.Time, CreatedBy: row.CreatedByName,
 			RoutedAt: timePtr(row.RoutedAt), CertificateAt: timePtr(row.CertificateAt), Temporary: IsTemporary(row.Hostname),
+			RedirectTo: uuidPtr(row.RedirectTo), RedirectPermanent: row.RedirectPermanent,
 			ServiceID: uuidString(row.ServiceID), Service: row.ServiceName, Scope: row.Scope,
 			ProjectID: uuidString(row.ProjectID), Project: row.ProjectName, Environment: row.EnvironmentName, ServerID: uuidString(row.ServerID),
 		})
@@ -122,6 +227,10 @@ func (r *PostgresRepository) Delete(ctx context.Context, serviceID, id string) (
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "domains_redirect_to_fkey" {
+		return "", ErrRedirectTarget
 	}
 	if err != nil {
 		return "", fmt.Errorf("DeleteDomain: %w", err)
@@ -202,6 +311,9 @@ func mapDBDomainToDomain(row sqlcdb.Domain) Domain {
 
 		CertificateAt: timePtr(row.CertificateAt),
 		Temporary:     IsTemporary(row.Hostname),
+
+		RedirectTo:        uuidPtr(row.RedirectTo),
+		RedirectPermanent: row.RedirectPermanent,
 	}
 }
 
@@ -210,6 +322,14 @@ func timePtr(t pgtype.Timestamptz) *time.Time {
 		return nil
 	}
 	return &t.Time
+}
+
+func uuidPtr(p pgtype.UUID) *string {
+	if !p.Valid {
+		return nil
+	}
+	s := uuidString(p)
+	return &s
 }
 
 func uuidString(p pgtype.UUID) string {

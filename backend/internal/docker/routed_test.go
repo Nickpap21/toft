@@ -19,11 +19,31 @@ func TestRoutedHostsOf(t *testing.T) {
 	}
 	hosts, running := routedHostsOf(list, id)
 	assert.True(t, running)
-	assert.Equal(t, []string{"*.api.example.com", "api.example.com"}, hosts)
+	assert.Equal(t, map[string]string{"*.api.example.com": "", "api.example.com": ""}, hosts)
 
 	hosts, running = routedHostsOf(list[1:], id)
 	assert.False(t, running, "a stopped container routes nothing")
 	assert.Empty(t, hosts)
+}
+
+// A redirecting name's router names the middleware that sends it on
+// (plan 2026-12-02-domain-redirects §4); its target is read from it.
+// ponytail: hand-written labels until buildTraefikLabels writes redirects,
+// then this reads its output.
+func TestRoutedRedirects(t *testing.T) {
+	id := "8f14e45f-0000-0000-0000-000000000000"
+	labels := buildTraefikLabels(id, []string{"example.com"}, 8080, service.AccessControl{})
+	labels["traefik.http.routers.paas-8f14e45f-1-redirect.rule"] = "Host(`www.example.com`)"
+	labels["traefik.http.routers.paas-8f14e45f-1-redirect.middlewares"] = "secure-headers@file,paas-8f14e45f-to-0a1b2c3d"
+	labels["traefik.http.routers.paas-8f14e45f-1-redirect-http.rule"] = "Host(`www.example.com`)"
+	labels["traefik.http.middlewares.paas-8f14e45f-to-0a1b2c3d.redirectregex.replacement"] = "https://example.com/${1}"
+	// A middleware outside the service's own names is not read.
+	labels["traefik.http.routers.paas-8f14e45f-2-redirect.rule"] = "Host(`shop.example.com`)"
+	labels["traefik.http.routers.paas-8f14e45f-2-redirect.middlewares"] = "evil-to-x"
+	labels["traefik.http.middlewares.evil-to-x.redirectregex.replacement"] = "https://evil.test/${1}"
+
+	hosts, _ := routedHostsOf([]container.Summary{{State: "running", Labels: labels}}, id)
+	assert.Equal(t, map[string]string{"example.com": "", "www.example.com": "example.com", "shop.example.com": ""}, hosts)
 }
 
 // A temporary (sslip.io) name serves over HTTP, with the same middlewares as

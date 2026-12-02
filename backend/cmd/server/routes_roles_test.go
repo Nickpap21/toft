@@ -1051,6 +1051,7 @@ var routeAccess = map[string]access{
 	"PATCH /api/v1/projects/{projectID}/repositories/{repositoryID}/pulls/{pullNumber}":                         {role: "developer"},
 	"PATCH /api/v1/projects/{projectID}/repositories/{repositoryID}/pulls/{pullNumber}/comments/{commentID}": {role: "developer"},
 	"PATCH /api/v1/projects/{projectID}/repositories/{repositoryID}/webhooks/{webhookID}":                    {role: "owner"},
+	"PATCH /api/v1/services/{serviceID}/domains/{id}":                                                        {role: "developer"},
 	"PATCH /api/v1/shared-volumes/{volumeID}":                                                                {role: "owner"},
 	"PATCH /api/v1/workspace/cycles/{cycleNumber}":                                                           {role: "developer"},
 	"PATCH /api/v1/workspace/issue-settings":                                                                 {role: "owner"},

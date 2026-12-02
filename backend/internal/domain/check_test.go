@@ -37,7 +37,7 @@ func (r *memRepo) SetCertificate(_ context.Context, id string) (bool, error) {
 func (r *memRepo) ListByOrg(context.Context, string) ([]WorkspaceDomain, error) {
 	return []WorkspaceDomain{}, nil
 }
-func (r *memRepo) Create(_ context.Context, serviceID, createdBy string, in CreateInput) (*Domain, error) {
+func (r *memRepo) Create(_ context.Context, serviceID, createdBy string, in CreateInput, _ func([]Domain) error) (*Domain, error) {
 	r.created = append(r.created, createdBy)
 	d := Domain{ID: "new", ServiceID: serviceID, Hostname: in.Hostname}
 	return &d, nil
@@ -54,7 +54,7 @@ func (r *memRepo) Delete(_ context.Context, serviceID, id string) (string, error
 // routing is the service: its port, server and what its container routes.
 type routing struct {
 	port    int
-	routed  []string
+	routed  map[string]string
 	running bool
 }
 
@@ -64,7 +64,7 @@ func (r routing) CheckOwnership(_ context.Context, id, orgID string) (bool, erro
 func (r routing) DomainTarget(context.Context, string) (int, string, error) {
 	return r.port, "srv", nil
 }
-func (r routing) RoutedHosts(context.Context, string) ([]string, bool, error) {
+func (r routing) RoutedHosts(context.Context, string) (map[string]string, bool, error) {
 	return r.routed, r.running, nil
 }
 
@@ -79,8 +79,10 @@ func (s servers) DomainServer(context.Context, string, string) (ServerFacts, err
 type fakeProbe struct {
 	dns   map[string][]string
 	certs map[string]*x509.Certificate
-	mu    sync.Mutex
-	dials []string
+	// redirects: the Location each name answers 308 with; others answer 200.
+	redirects map[string]string
+	mu        sync.Mutex
+	dials     []string
 }
 
 func (p *fakeProbe) LookupHost(_ context.Context, host string) ([]string, error) {
@@ -102,6 +104,16 @@ func (p *fakeProbe) Certificate(_ context.Context, address, name string) (*x509.
 		}
 	}
 	return nil, false, nil
+}
+
+func (p *fakeProbe) Redirect(_ context.Context, address, host string) (int, string, error) {
+	p.mu.Lock()
+	p.dials = append(p.dials, address)
+	p.mu.Unlock()
+	if loc, ok := p.redirects[host]; ok {
+		return http.StatusPermanentRedirect, loc, nil
+	}
+	return http.StatusOK, "", nil
 }
 
 func cert(cn, org string, notAfter time.Time) *x509.Certificate {
@@ -130,7 +142,7 @@ func TestChecker(t *testing.T) {
 			"shop.example.com":  cert("shop.example.com", "Let's Encrypt", until),
 		},
 	}
-	svc := routing{port: 8080, running: true, routed: []string{"api.example.com", "*.api.example.com", "old.example.com", "shop.example.com"}}
+	svc := routing{port: 8080, running: true, routed: map[string]string{"api.example.com": "", "*.api.example.com": "", "old.example.com": "", "shop.example.com": ""}}
 	facts := ServerFacts{Name: "fsn1", Address: "203.0.113.10", Owner: false, DNSProvider: "cloudflare"}
 	c := NewChecker(repo, svc, servers{facts}, probe, zap.NewNop())
 
@@ -179,6 +191,55 @@ func TestCheckerStoppedService(t *testing.T) {
 	assert.Empty(t, probe.dials, "nothing routed: no certificate to read")
 	assert.Equal(t, "cloudflare", got.Server.DNSProvider, "the owner sees the provider")
 	assert.Empty(t, got.RoutedRemoved)
+}
+
+// A redirecting domain is asked, at the service's own server, where it
+// sends a visitor; the routes say where they send it.
+func TestCheckerRedirects(t *testing.T) {
+	apex := "d1"
+	repo := &memRepo{domains: []Domain{
+		{ID: "d1", ServiceID: "s1", Hostname: "example.com"},
+		{ID: "d2", ServiceID: "s1", Hostname: "www.example.com", RedirectTo: &apex},
+		{ID: "d3", ServiceID: "s1", Hostname: "old.example.com", RedirectTo: &apex},
+		{ID: "d4", ServiceID: "s1", Hostname: "new.example.com", RedirectTo: &apex},
+	}}
+	probe := &fakeProbe{redirects: map[string]string{"www.example.com": "https://example.com/"}}
+	svc := routing{port: 8080, running: true, routed: map[string]string{
+		"example.com": "", "www.example.com": "example.com", "old.example.com": "",
+	}}
+	check := func(address string) map[string]DomainCheck {
+		c := NewChecker(repo, svc, servers{ServerFacts{Address: address}}, probe, zap.NewNop())
+		got, err := c.Check(context.Background(), "s1", "org-a")
+		require.NoError(t, err)
+		byHost := map[string]DomainCheck{}
+		for _, d := range got.Domains {
+			byHost[d.Hostname] = d
+		}
+		return byHost
+	}
+	byHost := check("203.0.113.10")
+
+	assert.Equal(t, RedirectOK, byHost["www.example.com"].Redirect)
+	assert.Equal(t, "example.com", *byHost["www.example.com"].RoutedRedirectTo)
+	assert.Empty(t, byHost["example.com"].Redirect, "a name that serves isn't asked")
+	assert.Nil(t, byHost["example.com"].RoutedRedirectTo)
+	assert.Equal(t, RedirectWrong, byHost["old.example.com"].Redirect, "routed to serve until the next deploy: it answers 200")
+	assert.Nil(t, byHost["old.example.com"].RoutedRedirectTo)
+	assert.Empty(t, byHost["new.example.com"].Redirect, "not routed yet: nothing to ask")
+	for _, a := range probe.dials {
+		assert.Equal(t, "203.0.113.10", a, "asked at the service's own server only")
+	}
+
+	assert.Equal(t, RedirectUnknown, check("")["www.example.com"].Redirect, "the server's address is unknown")
+}
+
+func TestRedirectAnswer(t *testing.T) {
+	assert.Equal(t, RedirectOK, redirectAnswer(http.StatusMovedPermanently, "https://example.com/", "example.com"))
+	assert.Equal(t, RedirectOK, redirectAnswer(http.StatusFound, "https://example.com/", "example.com"), "temporary")
+	assert.Equal(t, RedirectWrong, redirectAnswer(http.StatusPermanentRedirect, "https://www.example.com/", "example.com"), "elsewhere")
+	assert.Equal(t, RedirectWrong, redirectAnswer(http.StatusPermanentRedirect, "http://example.com/", "example.com"), "not over HTTPS")
+	assert.Equal(t, RedirectWrong, redirectAnswer(http.StatusPermanentRedirect, "https://example.com.evil.test/", "example.com"))
+	assert.Equal(t, RedirectWrong, redirectAnswer(http.StatusOK, "", "example.com"))
 }
 
 func TestCompareA(t *testing.T) {

@@ -130,7 +130,7 @@ func TestToolDescriptionsMatchResults(t *testing.T) {
 			"environment": "projects.0.services.0.environment", "status": "projects.0.services.0.status",
 			"source": "projects.0.services.0.source", "server": "projects.0.services.0.server_id"}, nil},
 		{"get_service", map[string]any{"service_id": "s"}, map[string]string{"source": "service.source_type", "settings": "service.port",
-			"status": "service.runtime_status", "domains": "domains.0.hostname", "isolation": "service.isolation", "deployments": "deployments.0.id"}, nil},
+			"status": "service.runtime_status", "domains": "domains.0.hostname", "redirects": "domains.0.redirect_permanent", "isolation": "service.isolation", "deployments": "deployments.0.id"}, nil},
 		{"get_deploy_logs", map[string]any{"service_id": "s"}, map[string]string{"status": "deployment.status", "lines": "lines.0"}, nil},
 		// getServers has no response schema in the spec: with server_id.
 		{"get_capacity", map[string]any{"server_id": "sv"}, map[string]string{"has": "servers.0.effective_cpu_cores", "allocated": "servers.0.allocated_cpu_cores",

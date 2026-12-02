@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -50,6 +51,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 		serviceDomains.POST("", h.handleCreate)
 		serviceDomains.GET("", h.handleList)
 		serviceDomains.GET("/check", h.handleCheck)
+		serviceDomains.PATCH("/:id", h.handleRedirect)
 		serviceDomains.DELETE("/:id", h.handleDelete)
 	}
 }
@@ -117,6 +119,9 @@ func (h *Handler) handleCreate(c *gin.Context) {
 		respond.Error(c, http.StatusConflict, err.Error())
 		return
 	}
+	if refuseRedirect(c, err) {
+		return
+	}
 	if err != nil {
 		h.log.Error("failed to create domain", zap.Error(err), zap.String("service_id", serviceID))
 		respond.Error(c, http.StatusInternalServerError, "Failed to create domain")
@@ -125,6 +130,80 @@ func (h *Handler) handleCreate(c *gin.Context) {
 	h.record(c, "service.domain_added", serviceID, domain.Hostname)
 
 	respond.JSON(c, http.StatusCreated, domain)
+}
+
+// handleRedirect sets where a domain's visitors go: another domain of the
+// service, or the app (redirect_to null, required). Developers and up.
+func (h *Handler) handleRedirect(c *gin.Context) {
+	if middleware.MemberRoleFrom(c) == "viewer" {
+		respond.Error(c, http.StatusForbidden, "forbidden")
+		return
+	}
+	orgID := middleware.OrgIDFrom(c)
+	serviceID := c.Param("serviceID")
+	if owned, err := h.serviceManager.CheckOwnership(c.Request.Context(), serviceID, orgID); err != nil || !owned {
+		respond.Error(c, http.StatusNotFound, "service not found")
+		return
+	}
+	var body struct {
+		RedirectTo        json.RawMessage `json:"redirect_to"`
+		RedirectPermanent *bool           `json:"redirect_permanent"`
+	}
+	input := RedirectInput{}
+	if err := c.ShouldBindJSON(&body); err != nil || len(body.RedirectTo) == 0 || json.Unmarshal(body.RedirectTo, &input.RedirectTo) != nil {
+		respond.Error(c, http.StatusBadRequest, "Invalid request body: redirect_to is a domain id, or null to serve the app")
+		return
+	}
+	input.RedirectPermanent = body.RedirectPermanent
+
+	d, target, err := h.svc.SetRedirect(c.Request.Context(), serviceID, c.Param("id"), input)
+	if errors.Is(err, ErrNotFound) {
+		respond.Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+	if refuseRedirect(c, err) {
+		return
+	}
+	if err != nil {
+		h.log.Error("failed to set a domain's redirect", zap.Error(err), zap.String("service_id", serviceID))
+		respond.Error(c, http.StatusInternalServerError, "Failed to set the redirect")
+		return
+	}
+	if h.audit != nil {
+		var to any
+		if target != "" {
+			to = target
+		}
+		h.audit.WriteAuditLogDetail(c.Request.Context(), orgID, middleware.UserIDFrom(c), "service.domain_redirect_changed",
+			"service:"+serviceID, map[string]any{"hostname": d.Hostname, "redirect_to_hostname": to, "permanent": d.RedirectPermanent})
+	}
+	respond.JSON(c, http.StatusOK, d)
+}
+
+// redirectRefusals are the redirect rules' answers, each a stable code.
+var redirectRefusals = []struct {
+	err    error
+	status int
+	code   string
+}{
+	{ErrRedirectTargetInvalid, http.StatusBadRequest, "redirect_target_invalid"},
+	{ErrRedirectWildcard, http.StatusBadRequest, "redirect_wildcard"},
+	{ErrRedirectTemporary, http.StatusBadRequest, "redirect_temporary"},
+	{ErrRedirectSelf, http.StatusBadRequest, "redirect_loop"},
+	{ErrRedirectLoop, http.StatusConflict, "redirect_loop"},
+	{ErrRedirectChain, http.StatusConflict, "redirect_chain"},
+	{ErrRedirectTarget, http.StatusConflict, "domain_is_redirect_target"},
+}
+
+// refuseRedirect answers err when it is a redirect rule's refusal.
+func refuseRedirect(c *gin.Context, err error) bool {
+	for _, r := range redirectRefusals {
+		if errors.Is(err, r.err) {
+			respond.ErrorData(c, r.status, err.Error(), gin.H{"code": r.code})
+			return true
+		}
+	}
+	return false
 }
 
 // record writes a domain change to the audit log, against its service.
@@ -172,6 +251,9 @@ func (h *Handler) handleDelete(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			respond.Error(c, http.StatusNotFound, err.Error())
+			return
+		}
+		if refuseRedirect(c, err) {
 			return
 		}
 		h.log.Error("failed to delete domain", zap.Error(err), zap.String("domain_id", id))

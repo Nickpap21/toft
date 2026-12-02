@@ -1970,14 +1970,15 @@ func (s *ServiceManager) DomainTarget(ctx context.Context, id string) (int, stri
 // routedHostsReader is satisfied by orchestrators that can read what a
 // service's running containers are routed for.
 type routedHostsReader interface {
-	RoutedHosts(ctx context.Context, serviceID, serviceName string) ([]string, bool, error)
+	RoutedHosts(ctx context.Context, serviceID, serviceName string) (map[string]string, bool, error)
 }
 
 // RoutedHosts are the hostnames the service's running containers are
-// routed for now, from their labels; running is false when none runs.
+// routed for now, from their labels, each with the hostname it redirects to
+// ("" when it serves); running is false when none runs.
 // Domains change at a deploy, so this differs from the service's domains
 // in between.
-func (s *ServiceManager) RoutedHosts(ctx context.Context, id string) ([]string, bool, error) {
+func (s *ServiceManager) RoutedHosts(ctx context.Context, id string) (map[string]string, bool, error) {
 	if s.factory == nil || s.serverFetcher == nil {
 		return nil, false, fmt.Errorf("orchestration not configured for service manager")
 	}

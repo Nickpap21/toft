@@ -3,8 +3,13 @@ package domain
 import "context"
 
 type Repository interface {
-	// Create adds a domain; createdBy is the user adding it ("" none).
-	Create(ctx context.Context, serviceID, createdBy string, input CreateInput) (*Domain, error)
+	// Create adds a domain; createdBy is the user adding it ("" none). One
+	// that redirects is added only if check passes on the service's
+	// domains, under the service's redirect lock.
+	Create(ctx context.Context, serviceID, createdBy string, input CreateInput, check func([]Domain) error) (*Domain, error)
+	// SetRedirect points the service's domain id at another (input), if
+	// check passes on the service's domains, under the same lock.
+	SetRedirect(ctx context.Context, serviceID, id string, input RedirectInput, check func([]Domain) error) (*Domain, error)
 	ListByService(ctx context.Context, serviceID string) ([]Domain, error)
 	// ListByOrg lists every domain of the workspace's services.
 	ListByOrg(ctx context.Context, orgID string) ([]WorkspaceDomain, error)

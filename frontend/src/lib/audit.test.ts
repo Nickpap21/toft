@@ -41,6 +41,11 @@ describe("a Settings save", () => {
     expect(auditAction("service.domain_removed")?.phrase).toBe("removed a domain from");
     expect(auditAction("service.config_file_saved")?.phrase).toBe("saved a config file for");
     expect(auditDetail(entry({ action: "service.domain_added", detail: { hostname: "shop.example.com" } }))).toEqual({ text: "", code: "shop.example.com" });
+    expect(auditAction("service.domain_redirect_changed")?.phrase).toBe("changed where a domain redirects in");
+    expect(auditDetail(entry({ action: "service.domain_redirect_changed", detail: { hostname: "www.example.com", redirect_to_hostname: "example.com", permanent: true } })))
+      .toEqual({ text: "", code: "www.example.com", after: "redirects to example.com, permanent" });
+    expect(auditDetail(entry({ action: "service.domain_redirect_changed", detail: { hostname: "www.example.com", redirect_to_hostname: null, permanent: false } })))
+      .toEqual({ text: "", code: "www.example.com", after: "serves the app" });
     expect(auditAction("service.alias_renamed")?.phrase).toBe("renamed the network alias of");
     expect(auditDetail(entry({ action: "service.alias_renamed", detail: { name: "api-b", from: "api", to: "api-68c5a071" } }))).toEqual({
       text: "An older service has api. From its next deploy:",

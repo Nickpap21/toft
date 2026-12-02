@@ -331,7 +331,7 @@ func lookAlikeNames(ctx context.Context, dc *client.Client) ([]string, error) {
 
 // RoutedHosts are the hostnames the service's running containers on the
 // local Docker daemon are routed for (routedHostsOf).
-func (o *LocalOrchestrator) RoutedHosts(ctx context.Context, serviceID, serviceName string) ([]string, bool, error) {
+func (o *LocalOrchestrator) RoutedHosts(ctx context.Context, serviceID, serviceName string) (map[string]string, bool, error) {
 	list, err := serviceContainerList(ctx, o.dockerClient, serviceID, serviceName)
 	if err != nil {
 		return nil, false, err
@@ -342,7 +342,7 @@ func (o *LocalOrchestrator) RoutedHosts(ctx context.Context, serviceID, serviceN
 
 // RoutedHosts are the hostnames the service's running containers on the
 // remote server are routed for (routedHostsOf).
-func (o *RemoteOrchestrator) RoutedHosts(ctx context.Context, serviceID, serviceName string) ([]string, bool, error) {
+func (o *RemoteOrchestrator) RoutedHosts(ctx context.Context, serviceID, serviceName string) (map[string]string, bool, error) {
 	dc, err := o.host.DockerClient()
 	if err != nil {
 		return nil, false, fmt.Errorf("SSH Docker client: %w", err)
@@ -358,12 +358,15 @@ func (o *RemoteOrchestrator) RoutedHosts(ctx context.Context, serviceID, service
 
 // routedHostsOf reads, from the running containers among list, the
 // hostnames the platform's routers send to them (buildTraefikLabels): a
-// Host rule's name, and a wildcard router's certificate name ("*.base").
-// running is false when none of them runs. Only the service's own routers
-// are read (paas-<id8>-<n>); images can't add routers of their own.
-func routedHostsOf(list []container.Summary, serviceID string) ([]string, bool) {
-	prefix := fmt.Sprintf("traefik.http.routers.paas-%s-", serviceID[:8])
-	hosts := make([]string, 0)
+// Host rule's name, and a wildcard router's certificate name ("*.base"),
+// each with the hostname its router redirects to ("" when it serves): the
+// redirectregex replacement of one of its middlewares. running is false
+// when none of them runs. Only the service's own routers and middlewares
+// are read (paas-<id8>-…); images can't add routers of their own.
+func routedHostsOf(list []container.Summary, serviceID string) (map[string]string, bool) {
+	own := "paas-" + serviceID[:8] + "-"
+	prefix := "traefik.http.routers." + own
+	hosts := map[string]string{}
 	running := false
 	for _, c := range list {
 		if c.State != "running" {
@@ -381,11 +384,18 @@ func routedHostsOf(list []container.Summary, serviceID string) ([]string, bool) 
 			} else if strings.HasPrefix(v, "HostRegexp(") {
 				host = c.Labels[prefix+router+".tls.domains[0].main"]
 			}
-			if host != "" && !slices.Contains(hosts, host) {
-				hosts = append(hosts, host)
+			if host == "" {
+				continue
 			}
+			target := ""
+			for mw := range strings.SplitSeq(c.Labels[prefix+router+".middlewares"], ",") {
+				repl := c.Labels["traefik.http.middlewares."+mw+".redirectregex.replacement"]
+				if t, ok := strings.CutPrefix(repl, "https://"); ok && strings.HasPrefix(mw, own) {
+					target, _, _ = strings.Cut(t, "/")
+				}
+			}
+			hosts[host] = target
 		}
 	}
-	slices.Sort(hosts)
 	return hosts, running
 }

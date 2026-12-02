@@ -86,6 +86,7 @@ export const AUDIT_ACTIONS: AuditAction[] = [
   // The rest of a service's Settings, each saved on its own.
   { action: "service.domain_added", label: "Added a domain", phrase: "added a domain to", group: "Services" },
   { action: "service.domain_removed", label: "Removed a domain", phrase: "removed a domain from", group: "Services" },
+  { action: "service.domain_redirect_changed", label: "Changed a domain’s redirect", phrase: "changed where a domain redirects in", group: "Services" },
   { action: "service.config_file_saved", label: "Saved a config file", phrase: "saved a config file for", group: "Services" },
   { action: "service.config_file_deleted", label: "Deleted a config file", phrase: "deleted a config file of", group: "Services" },
   { action: "service.shared_volumes_changed", label: "Changed a service’s shared volumes", phrase: "changed the shared volumes of", group: "Services" },
@@ -760,6 +761,12 @@ export function auditDetail(e: AuditEntry, workspace = ""): {
     case "service.domain_added":
     case "service.domain_removed":
       return { text: "", code: str(d.hostname) };
+    case "service.domain_redirect_changed":
+      return {
+        text: "",
+        code: str(d.hostname),
+        after: str(d.redirect_to_hostname) ? `redirects to ${str(d.redirect_to_hostname)}, ${d.permanent ? "permanent" : "temporary"}` : "serves the app",
+      };
     case "service.config_file_saved":
     case "service.config_file_deleted":
       return { text: "", code: str(d.path) };

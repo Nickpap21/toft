@@ -685,7 +685,16 @@ CREATE TABLE IF NOT EXISTS domains (
     -- When a valid certificate was first seen for it (0065, D-150); NULL
     -- while one is pending, when a temporary (sslip.io) name answers over
     -- HTTP.
-    certificate_at TIMESTAMPTZ
+    certificate_at TIMESTAMPTZ,
+    -- Another domain of the same service its visitors are sent to (0090);
+    -- NULL serves the app. NO ACTION: a target others redirect to can't be
+    -- deleted, while the service's delete removes both in one statement.
+    -- No chains or loops is the application's, under the service's lock.
+    redirect_to        UUID,
+    redirect_permanent BOOLEAN     NOT NULL DEFAULT TRUE,
+    CONSTRAINT domains_id_service_id_key UNIQUE (id, service_id),
+    CONSTRAINT domains_redirect_to_fkey FOREIGN KEY (redirect_to, service_id) REFERENCES domains (id, service_id),
+    CONSTRAINT domains_redirect_not_self CHECK (redirect_to <> id)
 );
 
 -- =============================================================================
