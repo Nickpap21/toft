@@ -383,6 +383,9 @@ func TestFirstUpBuildsOnlyWithAComposeThatKeepsVariablesFromTheBuild(t *testing.
 	assert.ErrorContains(t, FirstUp(context.Background(), h, walled(Trusted), testConfig, project, nil, func(string) {}), "Docker Compose (2.38.2)")
 	h = &fakeHost{output: builds, compose: version("dev\n", nil)}
 	assert.ErrorContains(t, FirstUp(context.Background(), h, walled(Trusted), testConfig, project, nil, func(string) {}), "Docker Compose (a version Toft can't read)")
+	failed := errors.New("unknown command: docker compose (exit status 1)")
+	h = &fakeHost{output: builds, compose: version("", failed)}
+	assert.ErrorIs(t, FirstUp(context.Background(), h, walled(Trusted), testConfig, project, nil, func(string) {}), failed, "why the version couldn't be read stays in the error")
 }
 
 // ensureDocker puts a docker on PATH that keeps one host's builder in dir:

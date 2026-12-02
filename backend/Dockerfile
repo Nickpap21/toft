@@ -44,10 +44,28 @@ COPY --from=agent-build /agent/ /
 
 # alpine 3.24 for git 2.54, the oldest toft-git runs on (D-71).
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-# docker-cli-compose: deploys to the control-plane server run `docker compose`.
-# docker-cli-buildx: builds there run on BuildKit (D-167); without it
-# `docker build` is the classic builder, which has no cache mounts.
-RUN apk add --no-cache ca-certificates tzdata git docker-cli docker-cli-compose docker-cli-buildx
+RUN apk add --no-cache ca-certificates tzdata git docker-cli
+# Compose: deploys to the control-plane server run `docker compose`.
+# buildx: builds there run on BuildKit (D-167); without it `docker build` is
+# the classic builder, which has no cache mounts. Each is upstream's release
+# binary for this image's architecture, at the version and with the hash in
+# docker-plugins.pin (CI tests with the same ones), where Alpine's packages
+# put them: an image is never built with whatever Alpine has that day.
+ARG TARGETARCH
+RUN --mount=type=bind,source=docker-plugins.pin,target=/tmp/docker-plugins.pin \
+    . /tmp/docker-plugins.pin && \
+    case "$TARGETARCH" in \
+      amd64) arch=x86_64 csum=$compose_sum_amd64 bsum=$buildx_sum_amd64 ;; \
+      arm64) arch=aarch64 csum=$compose_sum_arm64 bsum=$buildx_sum_arm64 ;; \
+      *) echo "no Compose or buildx binary for '$TARGETARCH'" >&2; exit 1 ;; \
+    esac && \
+    d=/usr/libexec/docker/cli-plugins && mkdir -p $d && \
+    wget -qO $d/docker-compose "https://github.com/docker/compose/releases/download/v$compose_version/docker-compose-linux-$arch" && \
+    wget -qO $d/docker-buildx "https://github.com/docker/buildx/releases/download/v$buildx_version/buildx-v$buildx_version.linux-$TARGETARCH" && \
+    printf '%s  %s\n' "$csum" $d/docker-compose "$bsum" $d/docker-buildx | sha256sum -c - && \
+    chmod +x $d/docker-compose $d/docker-buildx && \
+    [ "$(docker compose version --short)" = "$compose_version" ] && \
+    [ "$(docker buildx version | cut -d' ' -f2)" = "v$buildx_version" ]
 # System git config: git uses a bare repository only when it is named with
 # --git-dir or GIT_DIR, never by finding one where it runs (a build context,
 # a clone's folder). toft-git names its repositories with --git-dir and runs
@@ -57,7 +75,6 @@ RUN git config --system safe.bareRepository explicit
 # writes the Dockerfile there, and Toft runs the build. The release's static
 # binary for this image's architecture, refused unless it has the hash
 # recorded here (v1.41.0, taken 2026-11-16).
-ARG TARGETARCH
 RUN case "$TARGETARCH" in \
       amd64) arch=x86_64 sum=0f55de7874507b9cf7502113120bd96f2ab6979f78d10eaf2eb2ade9207b3af6 ;; \
       arm64) arch=aarch64 sum=912bd02dd2bb6f9c3a9ed965fe8a68b4aa318dc7a2546e2eca6f2806a894ba39 ;; \
