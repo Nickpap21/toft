@@ -74,7 +74,9 @@ jobs:
         working-directory: backend
     # The Postgres-backed tests (internal/testdb) run against make test-db's
     # server; set here, they fail rather than skip when it doesn't answer.
+    # TOFT_TEST_DB_PORT fixes the port make derives from the checkout's path.
     env:
+      TOFT_TEST_DB_PORT: 55432
       TOFT_TEST_DATABASE_URL: postgres://postgres:toft@127.0.0.1:55432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
