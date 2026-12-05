@@ -233,6 +233,7 @@ func (s *Service) evaluate(ctx context.Context, sub subject) evaluation {
 				}
 				ev.violations = append(ev.violations, v)
 			}
+			ev.warnings = unreviewedWarnings(ctx, src)
 		}
 	} else {
 		ev.warnings = invalidKeyWarnings(sub.envKeys)
@@ -244,6 +245,18 @@ func (s *Service) evaluate(ctx context.Context, sub subject) evaluation {
 	}
 	ev.violations = finish(ev.violations, sub.secrets, sub.image, s.hashKey)
 	return ev
+}
+
+// unreviewedWarnings are the keys the compose allowlist would refuse. It
+// only reports them for one release
+// (private/plans/2026-12-02-compose-allowlist.md section 6), so they are
+// warnings: the deploy log shows them.
+func unreviewedWarnings(ctx context.Context, src composespec.Source) []string {
+	var ws []string
+	for _, v := range composespec.Unreviewed(ctx, src) {
+		ws = append(ws, "compose allowlist, not enforced yet: "+v.String())
+	}
+	return ws
 }
 
 // listPosition is a list index in a field: services.web.volumes[2].
@@ -491,6 +504,7 @@ func (s *Service) CheckComposeRepo(ctx context.Context, in RepoCheck) Decision {
 		src.AppNetworks = s.appNetworks
 		ev.violations, ev.services, ev.fileMB, ev.deployLimits = composespec.InspectLimits(ctx, src)
 		in.Memory = withFileLimits(in.Memory, ev.fileMB)
+		ev.warnings = unreviewedWarnings(ctx, src)
 	}
 	if in.Memory != nil {
 		vs, ws := resources.CheckMemory(*in.Memory, s.now())

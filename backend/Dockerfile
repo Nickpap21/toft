@@ -49,10 +49,11 @@ RUN apk add --no-cache ca-certificates tzdata git docker-cli
 # buildx: builds there run on BuildKit (D-167); without it `docker build` is
 # the classic builder, which has no cache mounts. Each is upstream's release
 # binary for this image's architecture, at the version and with the hash in
-# docker-plugins.pin (CI tests with the same ones), where Alpine's packages
-# put them: an image is never built with whatever Alpine has that day.
+# internal/dockerplugins/docker-plugins.pin (CI tests with the same ones),
+# where Alpine's packages put them: an image is never built with whatever
+# Alpine has that day.
 ARG TARGETARCH
-RUN --mount=type=bind,source=docker-plugins.pin,target=/tmp/docker-plugins.pin \
+RUN --mount=type=bind,source=internal/dockerplugins/docker-plugins.pin,target=/tmp/docker-plugins.pin \
     . /tmp/docker-plugins.pin && \
     case "$TARGETARCH" in \
       amd64) arch=x86_64 csum=$compose_sum_amd64 bsum=$buildx_sum_amd64 ;; \

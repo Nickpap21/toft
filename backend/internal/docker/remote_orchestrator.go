@@ -18,6 +18,7 @@ import (
 	"github.com/Nickpap21/toft/backend/internal/builder"
 	"github.com/Nickpap21/toft/backend/internal/composespec"
 	"github.com/Nickpap21/toft/backend/internal/deployment"
+	"github.com/Nickpap21/toft/backend/internal/dockerplugins"
 	"github.com/Nickpap21/toft/backend/internal/rollout"
 	"github.com/Nickpap21/toft/backend/internal/service"
 	"github.com/Nickpap21/toft/backend/pkg/gitcred"
@@ -159,6 +160,9 @@ func (o *RemoteOrchestrator) BuildFromGit(ctx context.Context, repoURL, branch, 
 func (o *RemoteOrchestrator) dockerBuild(ctx context.Context, imageTag string, buildArgs map[string]*string, auth *deployment.RegistryAuth, dockerfile, dir string, logFn func(string)) error {
 	args, err := buildArgList(imageTag, buildArgs)
 	if err != nil {
+		return err
+	}
+	if _, err := o.pinnedPlugins(ctx, logFn); err != nil {
 		return err
 	}
 	server := ""
@@ -576,6 +580,49 @@ func (o *RemoteOrchestrator) cloneOnRemote(ctx context.Context, repoURL, branch,
 	return nil
 }
 
+// pinnedPlugins makes sure the server has the Docker Compose and buildx
+// Toft pins (dockerplugins), where every docker command here finds them
+// before the server's own packages: a build and a compose deploy start
+// with it, so a server gets them at its first one after an upgrade of the
+// panel, and nothing is built or deployed there with another version. A
+// server that has both says so and nothing is logged. One that doesn't is
+// told in the log before the download, which can take minutes; one that
+// can't get them is refused, in the script's own words.
+func (o *RemoteOrchestrator) pinnedPlugins(ctx context.Context, logFn func(string)) (dockerplugins.Pin, error) {
+	pin, err := dockerplugins.Pinned()
+	if err != nil {
+		return pin, err
+	}
+	host := sshHost{host: o.host, log: logFn}
+	if out, err := host.Output(ctx, nil, "sh", "-c", pin.Install(), "sh", "check"); err == nil && strings.TrimSpace(out) == "pinned" {
+		return pin, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pin, err
+	}
+	versions := "Docker Compose " + pin.Compose + " and buildx " + pin.Buildx
+	logFn("This server doesn't have the " + versions + " Toft builds and deploys with yet: installing them...")
+	var out string
+	err = o.retryLost(ctx, logFn, func(ctx context.Context) error {
+		var err error
+		out, err = host.Output(ctx, nil, "sh", "-c", pin.Install())
+		return err
+	})
+	switch {
+	case err == nil:
+	case ctx.Err() != nil || errors.Is(err, sshpool.ErrConnectionLost):
+		return pin, fmt.Errorf("installing %s on the server: %w", versions, err)
+	default:
+		return pin, fmt.Errorf("nothing was started: this server doesn't have the %s Toft builds and deploys with. %w", versions, err)
+	}
+	for line := range strings.Lines(out) {
+		if line = strings.TrimSpace(line); line != "" {
+			logFn(line)
+		}
+	}
+	return pin, nil
+}
+
 // dockerConfigDir makes a docker CLI config directory on the server for
 // one build or deploy, holding config (a config.json; nil for none), and
 // returns it with what removes it. The link in it: the CLI's plugins
@@ -715,6 +762,11 @@ func (o *RemoteOrchestrator) composeUp(ctx context.Context, deploymentID, servic
 	}
 	onAgent := agent.rollouts && hooks.HandOff != nil
 	projectName := rollout.ComposeProjectName(serviceID, serviceName)
+	// Before the first docker compose command here, and before the agent's.
+	plugins, err := o.pinnedPlugins(ctx, logFn)
+	if err != nil {
+		return err
+	}
 
 	// The project directory's .env is what compose interpolates ${VAR} with
 	// (docker compose v2.24+ no longer uses --env-file for interpolation).
@@ -828,7 +880,7 @@ func (o *RemoteOrchestrator) composeUp(ctx context.Context, deploymentID, servic
 		res := o.handOff(ctx, agent, rollout.Request{Compose: &rollout.ComposeUp{
 			DeploymentID: deploymentID, ServiceID: serviceID, ServiceName: serviceName,
 			ProjectDir: projectDir, ComposeFile: composeFile, Overrides: ovs, DotEnv: dotEnv, Auth: auth, Builder: &b,
-			RoutedService: routedService(route), AllowedLabels: allowed,
+			RoutedService: routedService(route), AllowedLabels: allowed, ComposeVersion: plugins.Compose,
 		}}, hooks)
 		if res.Step != "" {
 			return errors.New(res.Err)

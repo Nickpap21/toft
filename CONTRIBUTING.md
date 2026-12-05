@@ -48,7 +48,7 @@ push:
 
 | Change | Command |
 | --- | --- |
-| Backend | `cd backend && test -z "$(gofmt -l ./cmd ./internal ./pkg)" && go vet ./... && make -C .. test-db && TOFT_TEST_DATABASE_URL='postgres://postgres:toft@127.0.0.1:55432/postgres?sslmode=disable' go test -race ./...` |
+| Backend | `cd backend && test -z "$(gofmt -l ./cmd ./internal ./pkg)" && go vet ./... && make -C .. test-db && TOFT_TEST_DATABASE_URL="$(make -s -C .. test-db-url)" go test -race ./...` |
 | Frontend | `cd frontend && npm ci && npm run lint && npm run lint:tokens && npm run typecheck && npm run api:types:check && npm test && npm run build` |
 
 `make test-linux` runs the backend tests on Linux in Docker, as CI does.

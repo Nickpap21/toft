@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Nickpap21/toft/backend/internal/dockerplugins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -285,6 +287,54 @@ func TestProvisionStopsWhenDockerIsMissingAfterItsInstall(t *testing.T) {
 	assert.False(t, issued(sh.cmds, "docker network create"), "nothing after a failed install")
 	assert.True(t, issued(sh.cmds, `curl -fsSL https://get.docker.com -o "$f" && sh "$f"`), "the script runs from a file, never piped")
 	assert.False(t, issued(sh.cmds, "get.docker.com | sh"))
+}
+
+// The Docker Compose and buildx Toft pins go on after Docker and before
+// anything that runs on them. A server that has both is asked and left as
+// it is: the install isn't run there again.
+func TestProvisionInstallsThePinnedComposeAndBuildx(t *testing.T) {
+	pin, err := dockerplugins.Pinned()
+	require.NoError(t, err)
+	script := "sh -c " + shellQuote(pin.Install()) + " 2>&1"
+	check := "sh -c " + shellQuote(pin.Install()) + " sh check 2>/dev/null"
+	at := func(cmds []string, fragment string) int {
+		return slices.IndexFunc(cmds, func(c string) bool { return strings.Contains(c, fragment) })
+	}
+
+	fresh := &fakeShell{}
+	var lines []string
+	_, err = provision(fresh, provisionOpts{SSHPort: 22}, func(l string) { lines = append(lines, l) })
+	require.NoError(t, err)
+	i := slices.Index(fresh.cmds, script)
+	require.NotEqual(t, -1, i, "the pin's script runs")
+	assert.Greater(t, i, at(fresh.cmds, "get.docker.com"), "after Docker's install")
+	assert.Less(t, i, at(fresh.cmds, "docker network create"), "before the rest")
+	assert.Contains(t, lines, "Docker Compose "+pin.Compose+" and buildx "+pin.Buildx+" installed for Toft's builds and deploys")
+
+	host := &provisionedHost{}
+	again := &fakeShell{answer: host.answer}
+	lines = nil
+	_, err = provision(again, provisionOpts{ACMEEmail: "ops@example.com", SSHPort: 22}, func(l string) { lines = append(lines, l) })
+	require.NoError(t, err)
+	assert.Contains(t, again.cmds, check)
+	assert.NotContains(t, again.cmds, script, "a second run installs nothing")
+	assert.Contains(t, lines, "Docker Compose "+pin.Compose+" and buildx "+pin.Buildx+" already installed")
+}
+
+// A server that can't get them isn't provisioned: nothing of Toft's runs
+// there on the host's own Compose.
+func TestProvisionStopsWhenThePinnedPluginsCannotBeInstalled(t *testing.T) {
+	sh := &fakeShell{fails: func(cmd string) bool { return strings.HasPrefix(cmd, "sh -c 'compose_version=") }}
+	sh.answer = func(cmd string) string {
+		if strings.HasSuffix(cmd, " sh check 2>/dev/null") {
+			return "/root/.docker/cli-plugins/docker-compose isn't the Docker Compose 5.8.1 Toft pins."
+		}
+		return ""
+	}
+	_, err := provision(sh, provisionOpts{SSHPort: 22}, func(string) {})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Docker Compose and buildx")
+	assert.False(t, issued(sh.cmds, "docker network create"), "nothing after a failed install")
 }
 
 type failingStream struct{ fakeShell }

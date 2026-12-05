@@ -659,6 +659,11 @@ type ComposeUp struct {
 	// panel's own builds on the server make it. nil (a panel before it
 	// sent one): the agent's own builder.Trusted.
 	Builder *builder.Spec
+	// ComposeVersion is the Docker Compose the panel put on the server
+	// before it handed the up over (dockerplugins), as docker compose
+	// version --short prints it. The agent asks its docker and runs no up
+	// on another. "" (a panel before it sent one): the agent doesn't ask.
+	ComposeVersion string
 }
 
 // ComposeOverride is one of the platform's override files.

@@ -4,7 +4,7 @@
 # the backend's tests link it into each Docker config they build with. CI
 # runs it because a runner's own plugins are whatever its image has: the
 # tests run on the releases the panel's image ships
-# (backend/docker-plugins.pin), and builder.FirstUp builds a stack only with
+# (backend/internal/dockerplugins/docker-plugins.pin), and builder.FirstUp builds a stack only with
 # a Compose that keeps a service's variables out of the build's environment
 # (not 2.38.0 to 2.39.2).
 #
@@ -25,8 +25,8 @@ set -euo pipefail
 usage='usage: docker-plugin.sh <compose|buildx> [latest|current]'
 plugin=${1:?$usage}
 mode=${2:-pinned}
-# shellcheck source-path=SCRIPTDIR source=../backend/docker-plugins.pin
-. "$(dirname "$0")/../backend/docker-plugins.pin"
+# shellcheck source-path=SCRIPTDIR source=../backend/internal/dockerplugins/docker-plugins.pin
+. "$(dirname "$0")/../backend/internal/dockerplugins/docker-plugins.pin"
 
 # An asset's name has VERSION where the release's version goes.
 case $plugin in
@@ -71,7 +71,7 @@ current)
 	version=$(newest)
 	if [ "$version" != "$pinned" ]; then
 		echo "the newest $plugin release is $version"
-		echo "the panel's image and CI are on $pinned (backend/docker-plugins.pin)"
+		echo "the panel's image and CI are on $pinned (backend/internal/dockerplugins/docker-plugins.pin)"
 		exit 1
 	fi
 	echo "$plugin: the pin is the newest release."
@@ -93,7 +93,7 @@ if [ "$mode" = latest ]; then
 else
 	for pair in "$asset=$sum" "$asset_arm64=$sum_arm64"; do
 		if [ -z "${pair#*=}" ] || [ "$(published_sum "${pair%=*}")" != "${pair#*=}" ]; then
-			echo "backend/docker-plugins.pin: the sum recorded for ${pair%=*} isn't the one $plugin $version publishes"
+			echo "backend/internal/dockerplugins/docker-plugins.pin: the sum recorded for ${pair%=*} isn't the one $plugin $version publishes"
 			exit 1
 		fi
 	done

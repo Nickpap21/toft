@@ -540,6 +540,8 @@ func (p *provisionedHost) answer(cmd string) string {
 		return strings.Replace(goodHost, "docker:\n", "docker:29.1.0\n", 1)
 	case strings.HasPrefix(cmd, "docker --version"):
 		return "Docker version 29.1.0, build 1234567"
+	case strings.HasPrefix(cmd, "sh -c 'compose_version=") && strings.HasSuffix(cmd, " sh check 2>/dev/null"):
+		return "pinned"
 	case strings.HasPrefix(cmd, "docker plugin ls"):
 		return "loki:latest"
 	case strings.HasPrefix(cmd, "docker network ls"):

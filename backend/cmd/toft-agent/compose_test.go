@@ -145,6 +145,67 @@ func TestAgentRunsAComposeUp(t *testing.T) {
 	}
 }
 
+// The panel names the Compose it put on the server, and the agent asks its
+// own docker before up: on the one named the up runs, and on another
+// nothing does. A panel that names none (one from before it did) isn't
+// asked for it: the tests above.
+func TestAgentRunsUpOnlyOnTheComposeThePanelNames(t *testing.T) {
+	out, release := fakeCompose(t) // its docker compose answers 5.7.2
+	m := testRollouts(fakedocker.New(t))
+	req := composeRequest(release)
+	req.Compose.ComposeVersion = "5.7.2"
+	if err := m.start(req); err != nil {
+		t.Fatal(err)
+	}
+	<-m.whenIdle()
+	if rec, err := readRecord("dep-c"); err != nil || rec.Progress.Result == nil || rec.Progress.Result.Step != "" {
+		t.Fatalf("record %+v %v\n%s", rec, err, read(t, logFile("dep-c")))
+	}
+	if ran := read(t, out+"/args"); strings.Count(ran, " up ") != 2 {
+		t.Fatalf("up didn't run on the Compose the panel names:\n%s", ran)
+	}
+
+	out, release = fakeCompose(t)
+	m = testRollouts(fakedocker.New(t))
+	req = composeRequest(release)
+	req.Compose.ComposeVersion = "5.8.1"
+	if err := m.start(req); err != nil {
+		t.Fatal(err)
+	}
+	<-m.whenIdle()
+	const want = `docker compose on this server answers "5.7.2", not the 5.8.1 Toft deploys with, so the agent ran no compose command.`
+	if rec, _ := readRecord("dep-c"); rec.Progress.Result == nil || rec.Progress.Result.Step != rollout.StepComposeUp ||
+		!strings.HasPrefix(rec.Progress.Result.Err, want) {
+		t.Fatalf("result %+v\n%s", rec.Progress.Result, read(t, logFile("dep-c")))
+	}
+	if ran := read(t, out+"/args"); ran != "" {
+		t.Fatalf("docker ran on another Compose:\n%s", ran)
+	}
+
+	// A docker that has no Compose to ask is refused in its own words.
+	out, release = fakeCompose(t)
+	script := strings.Replace(read(t, dockerBin), "#!/bin/sh\n",
+		"#!/bin/sh\n[ \"$*\" != 'compose version --short' ] || { echo 'docker: unknown command: docker compose' >&2; exit 1; }\n", 1)
+	if err := os.WriteFile(dockerBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m = testRollouts(fakedocker.New(t))
+	req = composeRequest(release)
+	req.Compose.ComposeVersion = "5.8.1"
+	if err := m.start(req); err != nil {
+		t.Fatal(err)
+	}
+	<-m.whenIdle()
+	const none = `docker compose on this server answers "docker: unknown command: docker compose (exit status 1)", not the 5.8.1 Toft deploys with`
+	if rec, _ := readRecord("dep-c"); rec.Progress.Result == nil || rec.Progress.Result.Step != rollout.StepComposeUp ||
+		!strings.HasPrefix(rec.Progress.Result.Err, none) {
+		t.Fatalf("result %+v\n%s", rec.Progress.Result, read(t, logFile("dep-c")))
+	}
+	if ran := read(t, out+"/args"); ran != "" {
+		t.Fatalf("docker ran without a Compose to ask:\n%s", ran)
+	}
+}
+
 // Without credentials the up still runs with a docker config of its own,
 // holding none: a login made on the server is not the deploy's to pull with.
 func TestAgentComposeWithoutCredentialsHasAnEmptyConfig(t *testing.T) {

@@ -340,6 +340,26 @@ func TestCheckComposeRepo(t *testing.T) {
 	assert.Equal(t, []string{"external_ref"}, rules(d.Violations))
 }
 
+// The compose allowlist only reports for now: a key it would refuse is a
+// warning in the deploy log, inline and from a repository.
+func TestComposeAllowlistOnlyWarns(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx\n    mem_limit: 64m\n    dns: [1.1.1.1]\n"
+	const want = "compose allowlist, not enforced yet: services.web.dns: Toft doesn't run this key yet. Remove it, or ask an operator of this instance to allow it for this project"
+	svc := deploypolicy.NewService(newFakeRepo(), deploypolicy.ModeEnforce, nil)
+
+	d := svc.CheckDeploy(context.Background(), deploypolicy.DeployCheck{ServiceID: "s1", SourceType: deploypolicy.SourceCompose, ComposeContent: file})
+	assert.False(t, d.Blocked)
+	assert.Empty(t, d.Violations)
+	assert.Equal(t, []string{want}, d.Warnings)
+	assert.Equal(t, []string{"⚠ " + want}, d.LogLines())
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "docker-compose.yml"), []byte(file), 0o644))
+	d = svc.CheckComposeRepo(context.Background(), deploypolicy.RepoCheck{ServiceID: "s1", ServiceName: "web", RepoDir: root, ComposeFilePath: "docker-compose.yml"})
+	assert.False(t, d.Blocked)
+	assert.Equal(t, []string{want}, d.Warnings)
+}
+
 // A remote deploy replaces the compose directory's .env, and compose reads it
 // for a file included from that directory. With the deploy's .env staged in
 // the clone (as the pipeline does), the repository's .env can no longer
