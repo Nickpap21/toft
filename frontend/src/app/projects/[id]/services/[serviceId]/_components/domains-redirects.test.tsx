@@ -219,6 +219,22 @@ describe("Remove… on a name others redirect to", () => {
     await waitFor(() => expect(calls).toEqual([{ method: "PATCH", path: "/api/v1/services/s1/domains/www", body: { redirect_to: null } }]));
   });
 
+  it("reads Removing… with every button off while it removes one of them", async () => {
+    let release = () => {};
+    held = new Promise((r) => (release = r));
+    show();
+    fireEvent.click(within(await menu("storefront.example")).getByRole("menuitem", { name: "Remove…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove old.storefront.example" }));
+    const busy = await within(dialog).findByRole("button", { name: "Removing… old.storefront.example" });
+    expect(busy.textContent).toBe("Removing…");
+    expect(within(dialog).getAllByRole("button").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "Serve the app on old.storefront.example" }).textContent).toBe("Serve the app");
+    expect(calls).toEqual([{ method: "DELETE", path: "/api/v1/services/s1/domains/old", body: undefined }]);
+    release();
+    await waitFor(() => expect((within(dialog).getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
   it("asks to confirm as before once nothing redirects to it", async () => {
     list = [apex, shop];
     facts = [fact(apex), fact(shop)];

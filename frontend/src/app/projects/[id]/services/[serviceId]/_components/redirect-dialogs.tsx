@@ -253,14 +253,14 @@ export function RefusedRemoval({
                     <RedirectsTo to={d.hostname} kind={s.redirect_permanent ? "permanent" : "temporary"} />
                   </span>
                   <span className="inline-flex gap-1">
-                    <button type="button" className={smallButton} disabled={act.isPending} aria-label={`Serve the app on ${s.hostname}`} onClick={() => act.mutate({ s, remove: false })}>
+                    <button type="button" className={smallButton} disabled={act.isPending} aria-label={busy(s, false) ? `Saving… ${s.hostname}` : `Serve the app on ${s.hostname}`} onClick={() => act.mutate({ s, remove: false })}>
                       {busy(s, false) ? "Saving…" : "Serve the app"}
                     </button>
                     <button
                       type="button"
                       className={cn(smallButton, "border-transparent bg-transparent text-fg/80 hover:bg-raised")}
                       disabled={act.isPending}
-                      aria-label={`Remove ${s.hostname}`}
+                      aria-label={busy(s, true) ? `Removing… ${s.hostname}` : `Remove ${s.hostname}`}
                       onClick={() => act.mutate({ s, remove: true })}
                     >
                       {busy(s, true) ? "Removing…" : "Remove"}
