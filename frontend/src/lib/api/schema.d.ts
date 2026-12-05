@@ -9907,6 +9907,8 @@ export interface components {
              * @enum {string}
              */
             redirect?: "ok" | "wrong" | "unknown";
+            /** @description The HTTP status the server answered that request with (200, 308). Present when redirect is ok or wrong. */
+            redirect_status?: number;
         };
         Check: {
             /** Format: date-time */

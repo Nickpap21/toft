@@ -100,6 +100,8 @@ type DomainCheck struct {
 	// Redirect: what the server answers for it, when it redirects and is
 	// routed ("" otherwise).
 	Redirect string `json:"redirect,omitempty"`
+	// RedirectStatus is the HTTP status it answered with, when it answered.
+	RedirectStatus int `json:"redirect_status,omitempty"`
 }
 
 type CheckServer struct {
@@ -276,6 +278,7 @@ func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed
 		res.Redirect = RedirectUnknown
 		if err == nil {
 			res.Redirect = redirectAnswer(status, location, target)
+			res.RedirectStatus = status
 		}
 	}
 	cert, verified, err := c.probe.Certificate(ctx, address, name)

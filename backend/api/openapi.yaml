@@ -19028,6 +19028,9 @@ components:
           type: string
           enum: [ok, wrong, unknown]
           description: "What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise."
+        redirect_status:
+          type: integer
+          description: The HTTP status the server answered that request with (200, 308). Present when redirect is ok or wrong.
     Check:
       type: object
       required: [checked_at, server, routing_known, domains, routed_removed]

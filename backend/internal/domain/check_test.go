@@ -224,6 +224,9 @@ func TestCheckerRedirects(t *testing.T) {
 	assert.Empty(t, byHost["example.com"].Redirect, "a name that serves isn't asked")
 	assert.Nil(t, byHost["example.com"].RoutedRedirectTo)
 	assert.Equal(t, RedirectWrong, byHost["old.example.com"].Redirect, "routed to serve until the next deploy: it answers 200")
+	assert.Equal(t, http.StatusOK, byHost["old.example.com"].RedirectStatus)
+	assert.Equal(t, http.StatusPermanentRedirect, byHost["www.example.com"].RedirectStatus)
+	assert.Zero(t, byHost["example.com"].RedirectStatus)
 	assert.Nil(t, byHost["old.example.com"].RoutedRedirectTo)
 	assert.Empty(t, byHost["new.example.com"].Redirect, "not routed yet: nothing to ask")
 	for _, a := range probe.dials {
@@ -231,6 +234,7 @@ func TestCheckerRedirects(t *testing.T) {
 	}
 
 	assert.Equal(t, RedirectUnknown, check("")["www.example.com"].Redirect, "the server's address is unknown")
+	assert.Zero(t, check("")["www.example.com"].RedirectStatus, "nothing answered")
 }
 
 func TestRedirectAnswer(t *testing.T) {

@@ -3298,7 +3298,10 @@ type DomainCheck struct {
 
 	// Redirect What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise.
 	Redirect *DomainCheckRedirect `json:"redirect,omitempty"`
-	Routed   bool                 `json:"routed"`
+
+	// RedirectStatus The HTTP status the server answered that request with (200, 308). Present when redirect is ok or wrong.
+	RedirectStatus *int `json:"redirect_status,omitempty"`
+	Routed         bool `json:"routed"`
 
 	// RoutedRedirectTo The hostname the running container's routes send it to; null when they serve it, or don't route it. Differs from the domain's redirect_to until the next deploy.
 	RoutedRedirectTo *string `json:"routed_redirect_to"`
