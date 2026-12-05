@@ -117,6 +117,27 @@ func TestGrantComposeKeyRefusals(t *testing.T) {
 	require.NoError(t, grant("pa", "a3", "services.web.dns", p.Unreviewed[0].Value, "r"))
 	assert.NotContains(t, repo.keyGrants[0].Value, "9.9.9.9")
 	assert.Empty(t, repo.grants, "no service exception was written")
+
+	// The deploy interpolates with the same secret, so the grant the view
+	// made covers it.
+	d := svc.CheckDeploy(ctx, deploypolicy.DeployCheck{ServiceID: "a3", SourceType: deploypolicy.SourceCompose,
+		ComposeContent: repo.services["a3"].ComposeContent, EnvVars: []string{"SECRET_DNS=9.9.9.9"}})
+	require.NotEmpty(t, d.Warnings)
+	assert.Equal(t, "compose allowlist: services.web.dns is allowed for this project at "+p.Unreviewed[0].Value, d.Warnings[0])
+}
+
+type failingOwnership struct{}
+
+func (failingOwnership) CheckOwnership(context.Context, string, string) (bool, error) {
+	return false, errors.New(`invalid input syntax for type uuid: "x"`)
+}
+
+// A project ID the database can't read is a project not found, not a 500.
+func TestListComposeKeyGrantsMalformedProject(t *testing.T) {
+	svc := deploypolicy.NewService(newFakeRepo(), deploypolicy.ModeEnforce, nil).
+		WithOperatorChecker(fakeOperators{}).WithProjectOwnership(failingOwnership{})
+	_, _, err := svc.ListComposeKeyGrants(context.Background(), "member", "org-a", "x", time.Time{}, "", 50)
+	assert.ErrorIs(t, err, deploypolicy.ErrProjectNotFound)
 }
 
 // A grant whose key the allowlist no longer has as an operator's to allow

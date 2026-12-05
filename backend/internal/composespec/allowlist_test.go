@@ -711,3 +711,29 @@ func TestNoLoadedFieldIsTheRawOnlyGrantKeys(t *testing.T) {
 		assert.Contains(t, rawOnly, p)
 	}
 }
+
+// A grant pins the value, so it must not depend on where the stack is
+// checked out (each deploy clones into a new directory), and every grant
+// row gives one.
+func TestGrantValuesDontDependOnTheCheckout(t *testing.T) {
+	values := func() map[string]string {
+		got := map[string]string{}
+		for _, v := range Unreviewed(context.Background(), repoSrc(writeRepo(t, everyKey))) {
+			if v.Rule == RuleUnreviewedKey && keyTable[v.Key] == classGrant {
+				got[v.Field] = v.Value
+			}
+		}
+		return got
+	}
+	first := values()
+	assert.Equal(t, first, values())
+	keys := map[string]bool{}
+	for _, v := range Unreviewed(context.Background(), repoSrc(writeRepo(t, everyKey))) {
+		keys[v.Key] = keys[v.Key] || v.Value != ""
+	}
+	for row, c := range keyTable {
+		if c == classGrant {
+			assert.True(t, keys[row], "%s gives no key and value", row)
+		}
+	}
+}

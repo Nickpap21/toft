@@ -170,8 +170,9 @@ func (s *Service) ListComposeKeyGrants(ctx context.Context, actorID, orgID, proj
 	if !isOp {
 		owned := false
 		if s.projects != nil && orgID != "" {
+			// As ServicePolicy: an error (a malformed ID) is not owned.
 			if owned, err = s.projects.CheckOwnership(ctx, projectID, orgID); err != nil {
-				return nil, false, fmt.Errorf("check the project: %w", err)
+				owned = false
 			}
 		}
 		if !owned {

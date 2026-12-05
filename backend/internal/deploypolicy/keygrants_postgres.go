@@ -96,6 +96,9 @@ func (r *postgresRepository) CreateKeyGrant(ctx context.Context, g NewKeyGrant) 
 	if err != nil {
 		return nil, fmt.Errorf("resolve the project's workspace: %w", err)
 	}
+	if orgID == "" {
+		return nil, ErrNoWorkspace
+	}
 	row, err := q.InsertComposeKeyGrant(ctx, sqlcdb.InsertComposeKeyGrantParams{ProjectID: pgUUID(g.ProjectID), Key: g.Key,
 		Fingerprint: g.Fingerprint, Value: g.Value, Reason: g.Reason, GrantedBy: pgUUID(g.ActorID)})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -111,7 +114,8 @@ func (r *postgresRepository) CreateKeyGrant(ctx context.Context, g NewKeyGrant) 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit transaction: %w", err)
 	}
-	return &KeyGrant{ID: row.ID, Key: g.Key, Value: g.Value, Reason: g.Reason, GrantedBy: g.ActorID, CreatedAt: row.CreatedAt.Time}, nil
+	return &KeyGrant{ID: row.ID, Key: g.Key, Value: g.Value, Reason: g.Reason, GrantedBy: g.ActorID, GrantedByName: row.GrantedByName,
+		GrantedByEmail: row.GrantedByEmail, CreatedAt: row.CreatedAt.Time}, nil
 }
 
 func (r *postgresRepository) RevokeKeyGrant(ctx context.Context, projectID, grantID, actorID, reason string) error {
@@ -134,13 +138,18 @@ func (r *postgresRepository) RevokeKeyGrant(ctx context.Context, projectID, gran
 	if err != nil {
 		return fmt.Errorf("delete compose key grant: %w", err)
 	}
+	// As RevokeException: removing a grant only takes power away, so a
+	// project without a workspace loses it without an audit row
+	// (audit_log.org_id is NOT NULL).
 	orgID, err := q.GetProjectOrg(ctx, pgUUID(projectID))
 	if err != nil {
 		return fmt.Errorf("resolve the project's workspace: %w", err)
 	}
-	if err := r.writeKeyGrantAudit(ctx, q, orgID, actorID, ActionKeyGrantRevoked, projectID,
-		keyGrantAudit{Key: row.Key, Value: row.Value, Reason: reason}); err != nil {
-		return err
+	if orgID != "" {
+		if err := r.writeKeyGrantAudit(ctx, q, orgID, actorID, ActionKeyGrantRevoked, projectID,
+			keyGrantAudit{Key: row.Key, Value: row.Value, Reason: reason}); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)

@@ -71,8 +71,31 @@ func Unreviewed(ctx context.Context, src Source) []Violation {
 		}
 		f.add(pattern, file, field, c, value)
 	})
+	relativeWatchPaths(project)
 	walkLoaded(project, f.add)
 	return append(f.vs, unreviewedValues(project, src.AppNetworks.Isolated)...)
+}
+
+// relativeWatchPaths makes develop.watch paths, which compose-go makes
+// absolute with symlinks resolved, relative to the stack's directory: a
+// grant pins develop's value, and each deploy checks out to a new directory.
+func relativeWatchPaths(p *types.Project) {
+	dir, err := filepath.EvalSymlinks(p.WorkingDir)
+	if err != nil {
+		dir = p.WorkingDir
+	}
+	for _, services := range []types.Services{p.Services, p.DisabledServices} {
+		for _, s := range services {
+			if s.Develop == nil {
+				continue
+			}
+			for i, w := range s.Develop.Watch {
+				if rel, err := filepath.Rel(dir, w.Path); err == nil {
+					s.Develop.Watch[i].Path = rel
+				}
+			}
+		}
+	}
 }
 
 // noLoadedField are the grant keys compose-go v2.15.0's model has no field

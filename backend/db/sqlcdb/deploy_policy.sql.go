@@ -192,9 +192,10 @@ func (q *Queries) GetPolicyService(ctx context.Context, id pgtype.UUID) (GetPoli
 }
 
 const getProjectOrg = `-- name: GetProjectOrg :one
-SELECT org_id::text FROM projects WHERE id = $1
+SELECT COALESCE(org_id::text, '')::text AS org_id FROM projects WHERE id = $1
 `
 
+// ” when the project's workspace is gone (org_id is SET NULL).
 func (q *Queries) GetProjectOrg(ctx context.Context, id pgtype.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, getProjectOrg, id)
 	var org_id string
@@ -203,10 +204,15 @@ func (q *Queries) GetProjectOrg(ctx context.Context, id pgtype.UUID) (string, er
 }
 
 const insertComposeKeyGrant = `-- name: InsertComposeKeyGrant :one
-INSERT INTO compose_key_grants (project_id, key, fingerprint, value, reason, granted_by)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT ON CONSTRAINT compose_key_grants_project_key_value DO NOTHING
-RETURNING id::text AS id, created_at
+WITH ins AS (
+    INSERT INTO compose_key_grants (project_id, key, fingerprint, value, reason, granted_by)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    ON CONFLICT ON CONSTRAINT compose_key_grants_project_key_value DO NOTHING
+    RETURNING id, created_at, granted_by
+)
+SELECT ins.id::text AS id, ins.created_at,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email
+FROM ins LEFT JOIN users u ON u.id = ins.granted_by
 `
 
 type InsertComposeKeyGrantParams struct {
@@ -219,8 +225,10 @@ type InsertComposeKeyGrantParams struct {
 }
 
 type InsertComposeKeyGrantRow struct {
-	ID        string             `json:"id"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	ID             string             `json:"id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	GrantedByName  string             `json:"granted_by_name"`
+	GrantedByEmail string             `json:"granted_by_email"`
 }
 
 // Nothing when the project already allows that value of the key.
@@ -234,7 +242,12 @@ func (q *Queries) InsertComposeKeyGrant(ctx context.Context, arg InsertComposeKe
 		arg.GrantedBy,
 	)
 	var i InsertComposeKeyGrantRow
-	err := row.Scan(&i.ID, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.CreatedAt,
+		&i.GrantedByName,
+		&i.GrantedByEmail,
+	)
 	return i, err
 }
 

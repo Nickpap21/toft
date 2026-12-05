@@ -41,6 +41,7 @@ func TestPostgres_ComposeKeyGrants(t *testing.T) {
 	}
 	first, err := grant(projectA, "services.*.dns", fp("a"), `["1.1.1.1"]`)
 	require.NoError(t, err)
+	assert.Equal(t, "Op", first.GrantedByName, "the answer names who granted it")
 	_, err = grant(projectA, "services.*.dns", fp("a"), `["1.1.1.1"]`)
 	assert.ErrorIs(t, err, deploypolicy.ErrKeyGrantExists)
 	_, err = grant("00000000-0000-0000-0000-000000000000", "services.*.dns", fp("a"), `[]`)
@@ -97,4 +98,14 @@ func TestPostgres_ComposeKeyGrants(t *testing.T) {
 	var stored string
 	q(`SELECT unreviewed::text FROM service_deploy_policy_checks WHERE service_id = $1`, &stored, serviceA)
 	assert.NotContains(t, stored, `"grant": {`)
+
+	// A project whose workspace is gone can't gain a grant, and loses one
+	// without an audit row (audit_log.org_id is NOT NULL).
+	gone, err := grant(projectB, "services.*.dns", fp("d"), `[]`)
+	require.NoError(t, err)
+	_, err = db.Exec(ctx, `UPDATE projects SET org_id = NULL WHERE id = $1`, projectB)
+	require.NoError(t, err)
+	_, err = grant(projectB, "services.*.dns", fp("e"), `[]`)
+	assert.ErrorIs(t, err, deploypolicy.ErrNoWorkspace)
+	require.NoError(t, repo.RevokeKeyGrant(ctx, projectB, gone.ID, userID, "r"))
 }
