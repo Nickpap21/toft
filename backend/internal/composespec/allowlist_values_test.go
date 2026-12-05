@@ -45,6 +45,9 @@ func TestUnreviewedValues(t *testing.T) {
 			want: map[string]string{"services.web.network_mode": "bridge"}},
 		"network_mode a network's name": {web: "    network_mode: someones_net\n",
 			want: map[string]string{"services.web.network_mode": "someones_net"}},
+		"network driver bridge": {more: "networks:\n  a:\n    driver: bridge\n  b: {}\n", want: map[string]string{}},
+		"network driver overlay": {more: "networks:\n  a:\n    driver: overlay\n",
+			want: map[string]string{"networks.a.driver": "overlay"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, valueFindings(t, tc.web, tc.more, tc.isolated))
@@ -57,7 +60,7 @@ func TestValuesLeftToRulesAreRefused(t *testing.T) {
 	for _, web := range []string{
 		"    pid: host\n", "    ipc: container:x\n", "    uts: HOST\n", "    userns_mode: host\n", "    cgroup: host\n",
 		"    network_mode: host\n", "    network_mode: container:x\n", "    network_mode: cafe12\n",
-		"    network_mode: toft-build\n",
+		"    network_mode: toft-build\n", "networks:\n  a:\n    driver: macvlan\n", "networks:\n  a:\n    driver: Host\n",
 	} {
 		t.Run(web, func(t *testing.T) {
 			src := inlineSource("services:\n  web:\n    image: alpine\n" + web)

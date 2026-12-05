@@ -67,5 +67,13 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 			add(name, f("network_mode"), s.NetworkMode, accepted)
 		}
 	}
+	for _, key := range sortedKeys(p.Networks) {
+		switch d := p.Networks[key].Driver; strings.ToLower(d) {
+		case "host", "macvlan", "ipvlan": // network_mode_host
+		case "", "bridge":
+		default:
+			add("", "networks."+key+".driver", d, "bridge, or leave it unset")
+		}
+	}
 	return vs
 }
