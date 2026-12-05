@@ -58,6 +58,10 @@ func TestComposeTemplatesPassThePolicy(t *testing.T) {
 			if unpinned := composespec.NotPinned(p); len(unpinned) > 0 {
 				t.Errorf("images not pinned by digest: %v", unpinned)
 			}
+			// Every key is one the compose allowlist opens.
+			if vs := composespec.Unreviewed(ctx, src); len(vs) > 0 {
+				t.Errorf("keys Toft doesn't run: %+v", vs)
+			}
 			read := map[string]bool{}
 			for _, m := range composeVar.FindAllStringSubmatch(tmpl.ComposeContent, -1) {
 				read[m[1]] = true
