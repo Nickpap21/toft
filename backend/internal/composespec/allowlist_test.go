@@ -653,3 +653,16 @@ func TestRawWalkIsBounded(t *testing.T) {
 		})
 	}
 }
+
+// A symlink inside the repository that leads out of it isn't read.
+func TestRawWalkStaysInRoot(t *testing.T) {
+	outside := writeRepo(t, map[string]string{"x.yml": "services:\n  x:\n    image: alpine\n    dns: [1.1.1.1]\n"})
+	root := writeRepo(t, map[string]string{"compose.yml": "include: [inc.yml]\nservices:\n  web:\n    image: alpine\n"})
+	if err := os.Symlink(filepath.Join(outside, "x.yml"), filepath.Join(root, "inc.yml")); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]keyClass{}
+	walkRaw(repoSrc(root), func(_, _, field string, c keyClass) { got[field] = c })
+	assert.NotContains(t, got, "services.x.dns")
+	assert.Contains(t, got, "./inc.yml", "the link is a file it couldn't read")
+}

@@ -151,6 +151,11 @@ func walkRaw(src Source, emit emitFunc) {
 		}
 	}
 	w := &rawWalker{root: root, emit: emit, done: map[string]bool{}, docs: map[string][]*yaml.Node{}}
+	// Files are read through root, so a symlink can't lead out of it.
+	if r, err := os.OpenRoot(root); err == nil {
+		w.fsys = r
+		defer func() { _ = r.Close() }()
+	}
 	if src.File == "" {
 		docs, err := decodeAll([]byte(src.Content))
 		if err != nil {
@@ -171,6 +176,7 @@ func walkRaw(src Source, emit emitFunc) {
 type rawWalker struct {
 	root, own string
 	emit      emitFunc
+	fsys      *os.Root
 	visits    int
 	done      map[string]bool
 	docs      map[string][]*yaml.Node
@@ -198,7 +204,14 @@ func (w *rawWalker) read(r rawRef) {
 	}
 	docs, ok := w.docs[r.path]
 	if !ok {
-		content, err := os.ReadFile(r.path)
+		var content []byte
+		rel, err := filepath.Rel(w.root, r.path)
+		if err == nil && w.fsys == nil {
+			err = os.ErrNotExist
+		}
+		if err == nil {
+			content, err = w.fsys.ReadFile(rel)
+		}
 		if err == nil {
 			docs, err = decodeAll(content)
 		}
