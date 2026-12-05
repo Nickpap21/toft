@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, Info, XCircle } from "lucide-react";
+import { Ban, Info, XCircle } from "lucide-react";
 import { domainService, type Domain } from "@/lib/api/domain.service";
 import { cn, possessive } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -139,7 +139,7 @@ export function RedirectDialog({ d, list, onRefused, ...rest }: Common & { list:
       )}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="redirect-to" className="text-[13px] font-medium text-fg">To</label>
-        <select id="redirect-to" value={to?.id ?? ""} onChange={(e) => setPicked(e.target.value)} disabled={save.isPending} className={cn(fieldInput, "px-2 font-mono")}>
+        <select id="redirect-to" value={to?.id ?? ""} onChange={(e) => setPicked(e.target.value)} disabled={save.isPending} className={cn(fieldInput, "px-2")}>
           {targets.map((t) => (
             <option key={t.id} value={t.id}>{t.hostname}</option>
           ))}
@@ -230,7 +230,7 @@ export function RefusedRemoval({
         <div className="min-h-0 flex-1 overflow-y-auto pb-4">
           <div className="flex items-start gap-3 px-5 pt-[18px]">
             <span aria-hidden="true" className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-status-failed/15 text-status-failed-fg">
-              <AlertTriangle className="h-[18px] w-[18px]" />
+              <Ban className="h-[18px] w-[18px]" />
             </span>
             <DialogHeader className="mb-0 flex min-w-0 flex-col gap-1 text-left">
               <DialogTitle className={cn(dialogTitle, "[overflow-wrap:anywhere]")}>Can’t remove {d.hostname}</DialogTitle>

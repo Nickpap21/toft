@@ -93,15 +93,20 @@ describe("a row of a name that redirects", () => {
   });
 
   it("waits for the next deploy while the live route still serves it, and the banner says what changes", async () => {
-    list = [apex, { ...shop, redirect_to: "apex" }, { ...www, redirect_to: null }];
-    facts = [fact(apex), fact(shop), fact(www, { routed_redirect_to: "storefront.example" })];
+    list = [apex, { ...www, redirect_to: null }, { ...shop, redirect_to: "apex" }];
+    facts = [fact(apex), fact(www, { routed_redirect_to: "storefront.example" }), fact(shop)];
     show();
     expect(within(await row("shop.storefront.example")).getByText("Waits for the next deploy")).toBeTruthy();
     const banner = await screen.findByRole("status");
     expect(banner.textContent).toContain("2 changes wait for the next deploy:");
-    expect(banner.textContent).toContain("shop.storefront.example redirects to storefront.example");
-    expect(banner.textContent).toContain("www.storefront.example serves web again");
+    expect(banner.textContent).toContain("shop.storefront.example redirects to storefront.example and www.storefront.example serves web again.");
     expect(banner.textContent).toContain("Until web deploys, Traefik routes both as before.");
+    // Opening www now would still redirect there: no Open link until the deploy.
+    expect(screen.queryByRole("link", { name: "Open www.storefront.example in a new tab" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open storefront.example in a new tab" })).toBeTruthy();
+    // Opening www now would still redirect there: no Open link until the deploy.
+    expect(screen.queryByRole("link", { name: "Open www.storefront.example in a new tab" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open storefront.example in a new tab" })).toBeTruthy();
   });
 });
 

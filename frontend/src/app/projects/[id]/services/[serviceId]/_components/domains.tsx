@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Check, Clock, Copy, ExternalLink, Globe, Layers, Minus, MoreHorizontal, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Clock, Copy, ExternalLink, Layers, Minus, MoreHorizontal, X } from "lucide-react";
 import { LoadFailed, readFailed } from "@/components/shell/unreachable";
 import { Button } from "@/components/ui/button";
 import {
@@ -147,7 +147,8 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
               {changes === 1 ? "1 change waits" : `${changes} changes wait`} for the next deploy:
             </span>{" "}
             {[
-              ...added.map((d) =>
+              // Redirects first, as the board lists them.
+              ...[...added].sort((a, b) => Number(!a.redirect_to) - Number(!b.redirect_to)).map((d) =>
                 d.redirect_to ? (
                   <><span className={mono}>{d.hostname}</span> redirects to <span className={mono}>{hostOf(d.redirect_to)}</span></>
                 ) : rerouted.includes(d) ? (
@@ -245,7 +246,7 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right align-middle max-sm:self-start max-sm:p-0">
                       <span className="inline-flex gap-1">
-                        {!isWild && !d.redirect_to && f?.routed && (
+                        {!isWild && !d.redirect_to && f?.routed && !f.routed_redirect_to && (
                           <a
                             href={domainURL(d)}
                             target="_blank"
@@ -279,13 +280,12 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                               </DropdownMenuItem>
                               {d.redirect_to && (
                                 <DropdownMenuItem onSelect={() => setServing(d)}>
-                                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                                   Serve the app
                                 </DropdownMenuItem>
                               )}
                               <DropdownMenuSeparator />
                               <DropdownMenuItem onSelect={() => setRemoving(d)} className="text-status-failed-fg focus:text-status-failed-fg">
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                 Remove…
                               </DropdownMenuItem>
                             </DropdownMenuContent>

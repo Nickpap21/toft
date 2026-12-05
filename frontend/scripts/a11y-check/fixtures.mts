@@ -256,14 +256,15 @@ const orgAudit: S["OrgAuditEntry"][] = [
 const instanceAudit: S["AuditEntry"][] = [{ id: id(341), action: "operator.grant", actor: auditPerson, target: { id: SAM, name: "Sam Okafor", email: "sam@acme.test" }, detail: {}, created_at: ago(40) }];
 
 const domain = (n: number, host: string, routed: boolean, cert: boolean, service_id = SERVICE, service_name = "web"): S["WorkspaceDomain"] => ({ id: id(400 + n), hostname: host, created_at: ago(40), created_by: "alex@acme.test", routed_at: routed ? ago(30) : null, certificate_at: cert ? ago(29) : null, temporary: false, redirect_to: null, redirect_permanent: true, service_id, service_name, scope: "project", project_id: PROJECT, project_name: "Storefront", environment_name: "production", server_id: SERVER });
-const workspaceDomains = [domain(1, "shop.acme.test", true, true), domain(2, "www.acme.test", false, false), domain(3, "checkout.acme.test", true, false), domain(4, "metrics.acme.test", false, false, SHARED_SERVICE, "grafana")];
-const serviceDomains: S["Domain"][] = workspaceDomains.slice(0, 3).map((d) => ({ id: d.id, service_id: SERVICE, hostname: d.hostname, tls_enabled: true, status: d.routed_at ? "active" : "pending", created_at: d.created_at, updated_at: d.created_at, created_by: d.created_by, routed_at: d.routed_at, certificate_at: d.certificate_at, temporary: false, redirect_to: d.redirect_to, redirect_permanent: d.redirect_permanent }));
+const workspaceDomains = [domain(1, "shop.acme.test", true, true), domain(2, "www.acme.test", false, false), domain(3, "checkout.acme.test", true, false), { ...domain(5, "old.acme.test", true, true), redirect_to: id(401) }, domain(4, "metrics.acme.test", false, false, SHARED_SERVICE, "grafana")];
+const serviceDomains: S["Domain"][] = workspaceDomains.slice(0, 4).map((d) => ({ id: d.id, service_id: SERVICE, hostname: d.hostname, tls_enabled: true, status: d.routed_at ? "active" : "pending", created_at: d.created_at, updated_at: d.created_at, created_by: d.created_by, routed_at: d.routed_at, certificate_at: d.certificate_at, temporary: false, redirect_to: d.redirect_to, redirect_permanent: d.redirect_permanent }));
 const domainCheck: S["Check"] = {
   checked_at: ago(0.02), server: { name: "eu-central-1", address: "203.0.113.10", wildcards_ok: true, owner: true }, routing_known: true, routed_removed: [],
   domains: [
     { id: id(401), hostname: "shop.acme.test", dns: "ok", addresses: ["203.0.113.10"], certificate: "valid", not_after: ahead(1400), issuer: "Let's Encrypt", routed: true, routed_redirect_to: null },
     { id: id(402), hostname: "www.acme.test", dns: "none", addresses: [], certificate: "missing", routed: false, routed_redirect_to: null },
     { id: id(403), hostname: "checkout.acme.test", dns: "wrong", addresses: ["198.51.100.4"], certificate: "pending", routed: true, routed_redirect_to: null },
+    { id: id(405), hostname: "old.acme.test", dns: "ok", addresses: ["203.0.113.10"], certificate: "valid", not_after: ahead(1400), issuer: "Let's Encrypt", routed: true, routed_redirect_to: "shop.acme.test", redirect: "wrong", redirect_status: 200 },
   ],
 };
 

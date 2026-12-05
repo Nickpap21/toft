@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Check, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, X } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import { domainService, type Domain } from "@/lib/api/domain.service";
 import { cn, possessive } from "@/lib/utils";
@@ -142,7 +142,7 @@ export function AddDomain({
                 </span>
               </li>
               <li className="flex items-start gap-2.5 border-t border-subtle bg-status-failed/5 px-3 py-2.5">
-                <XCircle className="mt-[3px] h-3.5 w-3.5 flex-none text-status-failed-fg" aria-hidden="true" />
+                <X className="mt-[3px] h-3.5 w-3.5 flex-none text-status-failed-fg" aria-hidden="true" />
                 <span className="flex min-w-0 flex-col gap-px">
                   <span className="font-mono text-fg [overflow-wrap:anywhere]">{secondHost}</span>
                   <span role="alert" className="text-xs text-status-failed-fg">Not added: {partial.why}</span>
@@ -265,7 +265,7 @@ export function AddDomain({
                     >
                       {two ? "Copy both" : "Copy record"}
                     </button>
-                    <span className="min-w-0 flex-[1_1_220px] text-xs leading-[18px] text-muted">
+                    <span className="min-w-0 flex-[1_1_220px] text-xs leading-[18px] text-muted max-sm:basis-full">
                       {wild ? (
                         `One wildcard record covers every name under ${name.slice(2) || "it"} that has no record of its own.${check?.server.dns_provider ? ` The certificate comes over DNS, through ${check.server.dns_provider}.` : ""}`
                       ) : two || (on && name === www) ? (

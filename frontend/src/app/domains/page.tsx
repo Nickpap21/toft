@@ -279,7 +279,8 @@ function Domains() {
                   )}
                 </table>
                 <p className="border-t border-subtle px-4 py-2.5 text-[13px] text-muted">
-                  A name is routed by its service’s server from the service’s next deploy. On one server, an exact name wins over a wildcard.
+                  A name is routed by its service’s server from the service’s next deploy. On one server, an exact name wins over a wildcard. A
+                  redirect sends its visitors to another name of the same service, keeping the path and query.
                 </p>
               </section>
             </>
