@@ -19,6 +19,7 @@ import { useDocumentTitle } from "@/lib/use-document-title";
 import { LoadFailed, Read, readFailed } from "@/components/shell/unreachable";
 import { EnvChip } from "@/components/ui/env-chip";
 import type { WorkspaceEnvironment } from "@/lib/api/environment.service";
+import { AddDomain as AddDomainDialog, RedirectsTo, smallButton } from "./add-domain";
 import { DeployButton, useDomainsDeploy } from "./deploy";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -102,6 +103,7 @@ function Domains() {
   const empty = domains?.length === 0;
 
   const waiting = needs.filter((r) => r.f?.dns === "none").length;
+  const redirects = (domains ?? []).filter((d) => d.redirect_to).length;
   const onlyDns = waiting === needs.length;
   const envOf = (d: WorkspaceDomain) => environments?.find((e) => e.project_id === d.project_id && e.name === d.environment_name);
   const checked = Number.isFinite(checkedAt) ? sinceShort(new Date(checkedAt).toISOString(), Math.max(now, checkedAt)) : "";
@@ -115,7 +117,7 @@ function Domains() {
           <span className="text-[13px] text-muted">
             {domains
               ? domains.length
-                ? [`${domains.length} in ${ws}`, needs.length > 0 && (onlyDns ? `${waiting} waiting for DNS` : `${needs.length} ${needs.length === 1 ? "needs" : "need"} you`)].filter(Boolean).join(" · ")
+                ? [`${domains.length} in ${ws}`, redirects > 0 && `${redirects} ${redirects === 1 ? "redirects" : "redirect"}`, needs.length > 0 && (onlyDns ? `${waiting} waiting for DNS` : `${needs.length} ${needs.length === 1 ? "needs" : "need"} you`)].filter(Boolean).join(" · ")
                 : `None in ${ws} yet`
               : " "}
           </span>
@@ -255,6 +257,7 @@ function Domains() {
                           f={r.f}
                           server={r.server}
                           env={envOf(r.d)}
+                          redirectsTo={domains?.find((t) => t.id === r.d.redirect_to)?.hostname}
                           loading={r.loading}
                           running={services ? running(r.d) : undefined}
                           cell={cn(cell, i === 0 && "border-t-0")}
@@ -319,6 +322,7 @@ function Domains() {
           services={(services ?? []).filter((s) => s.port > 0)}
           servicesRead={servicesRead}
           servers={servers ?? []}
+          domains={domains ?? []}
           onClose={() => setAdding(false)}
           onAdded={(svc, deploy) => {
             queryClient.invalidateQueries({ queryKey: ["workspace-domains"] });
@@ -347,7 +351,6 @@ function Domains() {
 // ─── Waiting for DNS, and what else needs someone ────────────────────────────
 
 const NEED_TEXT = { failed: "text-status-failed-fg", pending: "text-status-pending-fg" };
-const smallButton = "touch-target inline-flex h-[30px] items-center rounded-md border border-strong bg-raised px-2.5 text-xs font-medium text-fg hover:bg-raised/70 disabled:opacity-50";
 const ghostButton = "touch-target inline-flex h-[30px] items-center rounded-md px-2.5 text-xs font-medium text-fg/80 hover:bg-raised hover:text-fg disabled:opacity-50";
 const copyRecord = (host: string, address: string) =>
   navigator.clipboard?.writeText(recordOf(host, address).replace(/ {2}/g, " ")).then(() => toast.success("Record copied"));
@@ -453,6 +456,7 @@ function DomainRow({
   f,
   server,
   env,
+  redirectsTo,
   loading,
   running,
   cell,
@@ -463,6 +467,8 @@ function DomainRow({
   onRemove,
 }: {
   d: WorkspaceDomain;
+  /** The name its visitors are sent to, when it redirects. */
+  redirectsTo?: string;
   f?: Fact;
   server?: DomainCheck["server"];
   env?: WorkspaceEnvironment;
@@ -526,14 +532,21 @@ function DomainRow({
         {d.temporary && <TemporaryChip className="ml-1.5" />}
       </td>
       <td className={cn(cell, "max-sm:col-span-2 max-sm:row-start-2")}>
-        <span className="flex flex-wrap items-center gap-1.5">
-          <Link href={href} className="text-fg hover:underline">{d.service_name}</Link>
-          {env ? (
-            <EnvChip env={env} size="md" className="max-w-full overflow-hidden" />
-          ) : (
-            <span className="text-muted">{d.environment_name || (d.scope === "org" ? "workspace" : "project service")}</span>
-          )}
-        </span>
+        {redirectsTo ? (
+          <>
+            <RedirectsTo to={redirectsTo} />
+            <span className="mt-0.5 block text-xs leading-4 text-muted">{d.redirect_permanent ? "permanent" : "temporary"}</span>
+          </>
+        ) : (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Link href={href} className="text-fg hover:underline">{d.service_name}</Link>
+            {env ? (
+              <EnvChip env={env} size="md" className="max-w-full overflow-hidden" />
+            ) : (
+              <span className="text-muted">{d.environment_name || (d.scope === "org" ? "workspace" : "project service")}</span>
+            )}
+          </span>
+        )}
       </td>
       <td className={cn(cell, "max-sm:col-start-1 max-sm:row-start-3")}>{loading ? pending : dns}</td>
       <td className={cn(cell, "max-sm:col-start-2 max-sm:row-start-3 max-sm:text-right")}>{loading ? pending : cert}</td>
@@ -674,10 +687,13 @@ function AddDomain({
   services,
   servicesRead,
   servers,
+  domains,
   onClose,
   onAdded,
 }: {
   services: WorkspaceService[];
+  /** The workspace's domains: the other half of a www pair may be one already. */
+  domains: WorkspaceDomain[];
   servicesRead: { data: unknown; error: unknown; refetch: () => unknown };
   servers: ServerRecord[];
   onClose: () => void;
@@ -690,140 +706,64 @@ function AddDomain({
   // one stands until the person picks another.
   const [picked, setServiceId] = useState("");
   const serviceId = picked || services[0]?.id || "";
-  const [host, setHost] = useState("");
   const { data: check } = useQuery({ queryKey: ["domain-check", serviceId], queryFn: () => domainService.check(serviceId), enabled: !!serviceId, staleTime: 60_000, retry: false });
   const svc = services.find((s) => s.id === serviceId);
-  const name = host.trim().toLowerCase();
-  const wild = isWildcard(name);
   const serverName = svc?.server_id ? servers.find((s) => s.id === svc.server_id)?.name ?? "its server" : "the panel host";
   const addr = check?.server.address ?? "";
-  const blocked = wild && check && !check.server.wildcards_ok;
-  // The variable: Add and deploy, which deploys once it is added.
-  const add = useMutation<unknown, Error, boolean>({
-    mutationFn: () => domainService.create(serviceId, name),
-    onSuccess: (_d, deploy) => {
-      toast.success(deploy ? `${name} added` : `${name} added: ${possessive(svc?.name ?? "the service")} next deploy routes it`);
-      if (svc) onAdded(svc, deploy);
-    },
-  });
   const confirms = !!svc?.environment_id && !!envs?.find((e) => e.id === svc.environment_id)?.protected;
   const projectName = (id: string) => projects?.find((p) => p.id === id)?.name ?? "";
   const envName = (id: string) => envs?.find((e) => e.id === id)?.name ?? "";
   const groups = [...new Map(services.map((s) => [s.project_id || "workspace", s.project_id ? projectName(s.project_id) : "Workspace services"])).entries()];
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !add.isPending && onClose()}>
-      <DialogContent className="flex flex-col overflow-hidden p-0 sm:top-16 sm:max-h-[calc(100dvh-96px)] sm:translate-y-0 max-sm:inset-0 max-sm:h-full max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 rounded-xl sm:max-w-[560px]">
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (serviceId && name && !blocked) add.mutate(true);
-          }}
-        >
-          <div className="min-h-0 flex-1 overflow-y-auto pb-4">
-          <DialogHeader className={cn(dialogHeader, "gap-1.5")}>
-            <DialogTitle className={dialogTitle}>Add a domain</DialogTitle>
-            <DialogDescription className={dialogText}>The service’s server routes it from the service’s next deploy.</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3.5 px-5 pt-4">
-            {services.length === 0 ? (
-              <Read query={servicesRead} what="the services" loading={<></>}>
-                {() => <p className="text-[13px] text-fg/85">No service here has a port, so none can take a domain. Set a port in a service’s Settings first.</p>}
-              </Read>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="add-svc" className="text-[13px] font-medium text-fg">Service</label>
-                <select id="add-svc" value={serviceId} onChange={(e) => setServiceId(e.target.value)} className={cn(fieldInput, "px-2")}>
-                  {groups.map(([key, label]) => (
-                    <optgroup key={key} label={label}>
-                      {services
-                        .filter((s) => (s.project_id || "workspace") === key)
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.project_id ? `${projectName(s.project_id)} / ` : ""}
-                            {s.name}
-                            {s.environment_id ? ` · ${envName(s.environment_id)}` : ""}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <span className="text-xs text-muted">
-                  Runs on <span className="font-mono">{serverName}</span>
-                  {addr && <> · <span className="font-mono">{addr}</span></>}. Services with no port, such as workers, take no domain.
-                </span>
-              </div>
-            )}
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="add-host" className="text-[13px] font-medium text-fg">Hostname</label>
-              <input
-                id="add-host"
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder="app.example.com"
-                className={cn(fieldInput, "font-mono")}
-              />
-              <span className="text-xs text-muted">
-                An exact name, such as <span className="font-mono">app.example.com</span>, or a wildcard, <span className="font-mono">*.example.com</span>, which
-                matches one label in front of it.
-              </span>
-            </div>
-            {svc && (
-              <div className="flex flex-col gap-2 rounded-lg border border-subtle bg-surface p-3">
-                <span className="text-[13px] font-medium text-fg">Create this record at your DNS host</span>
-                <Record host={name || "app.example.com"} address={addr} copy />
-                <span className="text-xs leading-[18px] text-fg/70">
-                  {wild
-                    ? `One wildcard record covers every name under ${name.slice(2) || "it"} that has no record of its own.${check?.server.dns_provider ? ` The certificate comes over DNS, through ${check.server.dns_provider}.` : ""}`
-                    : `Let’s Encrypt checks the name over HTTP when ${svc.name} next deploys, so the record has to point here by then. A CNAME to a name that already points here works too.`}
-                </span>
-              </div>
-            )}
-            {confirms && svc && (
-              <p className="flex items-center gap-1.5 text-xs text-muted">
-                <Lock className="h-3 w-3 flex-none" aria-hidden="true" />
-                {envName(svc.environment_id)} is protected: deploying {svc.name} asks you to confirm, as every deploy there does.
-              </p>
-            )}
-            {blocked && (
-              <div role="alert" className="flex gap-2.5 rounded-lg border border-status-pending/40 bg-status-pending-soft/40 p-3">
-                <AlertTriangle className="mt-0.5 h-4 w-4 flex-none text-status-pending-fg" aria-hidden="true" />
-                <div className="flex flex-col gap-1 text-[13px] leading-[19px]">
-                  <p className="font-semibold text-fg">{serverName} has no DNS provider</p>
-                  <p className="text-fg/85">
-                    A wildcard’s certificate needs a DNS check, so {possessive(svc?.name ?? "the service")} next deploy would be refused before anything changes. Set a DNS provider on{" "}
-                    {serverName} first, or use a service on a server that has one.
-                  </p>
-                  {svc?.server_id && check?.server.owner && (
-                    <Link href={`/servers/${svc.server_id}#dns-h`} className="self-start text-[13px] text-link hover:underline">
-                      DNS provider on {serverName}
-                    </Link>
-                  )}
-                </div>
-              </div>
-            )}
-            {add.error && (
-              <p role="alert" className="rounded-lg bg-status-failed-soft px-3 py-2 text-[13px] text-status-failed-fg">
-                {add.error instanceof ApiError && add.error.status < 500 ? add.error.message : "The domain was not added."}
-              </p>
-            )}
+    <AddDomainDialog
+      svc={svc}
+      serverName={serverName}
+      names={domains.filter((d) => d.service_id === serviceId)}
+      title="Add a domain"
+      description="The service’s server routes it from the service’s next deploy."
+      hostLabel="Hostname"
+      confirms={confirms}
+      onClose={onClose}
+      onAdded={(deploy) => svc && onAdded(svc, deploy)}
+      picker={
+        services.length === 0 ? (
+          <Read query={servicesRead} what="the services" loading={<></>}>
+            {() => <p className="text-[13px] text-fg/85">No service here has a port, so none can take a domain. Set a port in a service’s Settings first.</p>}
+          </Read>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="add-svc" className="text-[13px] font-medium text-fg">Service</label>
+            <select id="add-svc" value={serviceId} onChange={(e) => setServiceId(e.target.value)} className={cn(fieldInput, "px-2")}>
+              {groups.map(([key, label]) => (
+                <optgroup key={key} label={label}>
+                  {services
+                    .filter((s) => (s.project_id || "workspace") === key)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.project_id ? `${projectName(s.project_id)} / ` : ""}
+                        {s.name}
+                        {s.environment_id ? ` · ${envName(s.environment_id)}` : ""}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+            <span className="text-xs text-muted">
+              Runs on <span className="font-mono">{serverName}</span>
+              {addr && <> · <span className="font-mono">{addr}</span></>}. Services with no port, such as workers, take no domain.
+            </span>
           </div>
-          </div>
-          <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-subtle px-4 py-2.5 max-sm:pb-[calc(10px+env(safe-area-inset-bottom))]">
-            <button type="button" className={cn(cancelButton, "justify-center max-sm:flex-1 sm:mr-auto")} onClick={onClose} disabled={add.isPending}>Cancel</button>
-            <button type="button" className={cn(cancelButton, "justify-center max-sm:flex-1")} onClick={() => add.mutate(false)} disabled={!serviceId || !name || !!blocked || add.isPending}>
-              Add only
-            </button>
-            <button type="submit" className={cn(primaryButton, "justify-center max-sm:order-first max-sm:basis-full")} disabled={!serviceId || !name || !!blocked || add.isPending}>
-              {add.isPending ? "Adding…" : `Add and deploy ${svc?.name ?? "it"}${confirms ? "…" : ""}`}
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+        )
+      }
+    >
+      {confirms && svc && (
+        <p className="flex items-center gap-1.5 text-xs text-muted">
+          <Lock className="h-3 w-3 flex-none" aria-hidden="true" />
+          {envName(svc.environment_id)} is protected: deploying {svc.name} asks you to confirm, as every deploy there does.
+        </p>
+      )}
+    </AddDomainDialog>
   );
 }
 

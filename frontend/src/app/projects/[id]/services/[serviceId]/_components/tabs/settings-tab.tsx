@@ -306,6 +306,7 @@ export function SettingsTab({
   const { data: domains } = useQuery({
     queryKey: ["domains", serviceId],
     queryFn: () => domainService.list(serviceId),
+    meta: { quietFailure: "The Domains card draws this read’s failure itself; its summary only leaves the count of names out." },
   });
   // The page's tab counts read these too: same keys, no extra requests.
   const scope = serviceScope(serviceId);
@@ -511,9 +512,12 @@ export function SettingsTab({
       : service.scope === "project"
         ? "the project"
         : envName;
+  const redirectCount = domains?.filter((d) => d.redirect_to).length;
   const domainsShort = !service.port
     ? "no port"
-    : `port ${service.port} · ${routeTarget}${!isCompose && inside ? ` inside ${inside}` : ""}`;
+    : `port ${service.port} · ${routeTarget}${!isCompose && inside ? ` inside ${inside}` : ""}${
+        redirectCount ? ` · ${domains?.length} names, ${redirectCount} redirect` : ""
+      }`;
   const resShort = isCompose
     ? limitsSummary(resources?.rows)
     : [

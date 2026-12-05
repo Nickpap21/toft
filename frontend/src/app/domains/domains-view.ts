@@ -20,6 +20,17 @@ export function recordOf(host: string, address: string): string {
   return `${host}  A  ${address || "<the server's address>"}`;
 }
 
+/** The other half of a www pair: example.com for www.example.com, and the
+ *  reverse. "" for a wildcard, or while the name typed isn't one yet. */
+export function wwwOther(host: string): string {
+  const other = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+  return [host, other].every((h) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) ? other : "";
+}
+
+/** The other half is offered ticked for www.example.com and for a name of
+ *  two labels, where the pair is what people expect (founders, 2026-12-05). */
+export const pairByDefault = (host: string) => host.startsWith("www.") || host.split(".").length === 2;
+
 export function daysLeft(iso: string, now: number): number {
   return Math.floor((new Date(iso).getTime() - now) / DAY);
 }
