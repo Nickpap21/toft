@@ -287,6 +287,7 @@ var probeInputs = map[string]string{
 	"POST /api/v1/servers/{serverID}/build-destinations":                                     `{"address": "10.0.5.20", "port": 5000}`,
 	"POST /api/v1/projects/{projectID}/repositories/{repositoryID}/pulls/{pullNumber}/merge": `{"method": "merge", "expected_head_sha": "` + strings.Repeat("a", 40) + `"}`,
 	"POST /api/v1/services/{serviceID}/deploy-policy/exception":                              `{"version": "v", "allowed_rules": ["privileged"], "reason": "probe", "values_digest": "probe"}`,
+	"POST /api/v1/projects/{projectID}/compose-key-grants":                                   `{"service_id": "probe", "field": "services.web.dns", "value": "[]", "reason": "probe"}`,
 	"POST /api/v1/services/{serviceID}/domains":                                              `{"hostname": "app.example.com"}`,
 	"POST /api/v1/services/{serviceID}/health-check/test":                                    `{"path": "/health", "port": 8080}`,
 	"POST /api/v1/shared-volumes":                                                            `{"name": "data", "size_limit_bytes": 1073741824}`,
@@ -561,7 +562,7 @@ func accessRouter(t *testing.T) (*gin.Engine, *directory) {
 	h.instance = instance.NewHandler(instance.NewService(instanceOperators{d: dir}, log).WithPanelMonitor(nil, nil, "", "").
 		WithPanelShell(true).WithUpgrades(upgrades), log)
 	h.deployPolicy = deploypolicy.NewHandler(deploypolicy.NewService(nil, deploypolicy.ModeEnforce, log).
-		WithOperatorChecker(dir).WithOwnershipChecker(dir), log)
+		WithOperatorChecker(dir).WithOwnershipChecker(dir).WithProjectOwnership(dir), log)
 	h.agent = agent.NewHandler(agent.NewService(agentRows{}, dir, dir, nil, log), func() string { return "" }, nil, log)
 	cleans := &sync.WaitGroup{}
 	h.disk = disk.NewHandler(disk.NewService(diskRows{cleans}, diskNoHosts{}, nil, diskCleans{cleans}, diskProbePeople{dir}, nil, log), log)
@@ -843,6 +844,7 @@ var routeAccess = map[string]access{
 	"DELETE /api/v1/services/{serviceID}":                                                                     {role: "developer"},
 	"DELETE /api/v1/services/{serviceID}/config-files/{fileID}":                                               {role: "developer"},
 	"DELETE /api/v1/services/{serviceID}/deploy-policy/exception":                                             {role: "operator", session: true, password: true},
+	"DELETE /api/v1/projects/{projectID}/compose-key-grants/{grantID}":                                        {role: "operator", session: true, password: true},
 	"DELETE /api/v1/services/{serviceID}/domains/{id}":                                                        {role: "developer"},
 	"DELETE /api/v1/services/{serviceID}/env-vars/{key}":                                                      {role: "developer", serviceKey: true},
 	"DELETE /api/v1/services/{serviceID}/admin-password":                                                      {role: "viewer", session: true},
@@ -929,6 +931,7 @@ var routeAccess = map[string]access{
 	"GET /api/v1/projects":                                                                         {role: "viewer", serviceKey: true},
 	"GET /api/v1/projects/{projectID}":                                                             {role: "viewer"},
 	"GET /api/v1/projects/{projectID}/api-keys":                                                    {role: "viewer"},
+	"GET /api/v1/projects/{projectID}/compose-key-grants":                                          {role: "viewer"},
 	"GET /api/v1/projects/{projectID}/data":                                                        {role: "developer"},
 	"GET /api/v1/projects/{projectID}/compose-export":                                              {role: "viewer"},
 	"GET /api/v1/projects/{projectID}/cycles":                                                      {role: "viewer"},
@@ -1154,6 +1157,7 @@ var routeAccess = map[string]access{
 	"POST /api/v1/servers/{serverID}/provision":                             {role: "developer"},
 	"POST /api/v1/services/{serviceID}/admin-password":                      {role: "developer", session: true, password: true},
 	"POST /api/v1/services/{serviceID}/deploy-policy/exception":             {role: "operator", session: true, password: true},
+	"POST /api/v1/projects/{projectID}/compose-key-grants":                  {role: "operator", session: true, password: true},
 	"POST /api/v1/services/{serviceID}/deployments":                         {role: "operator", serviceKey: true},
 	"POST /api/v1/services/{serviceID}/deployments/{deploymentID}/issue":    {role: "developer"},
 	"POST /api/v1/services/{serviceID}/deployments/{deploymentID}/rollback": {role: "developer", serviceKey: true},

@@ -523,3 +523,7 @@ func yamlName(f reflect.StructField) string {
 	}
 	return name
 }
+
+// GrantKey reports whether key is a row of the allowlist an operator can
+// allow for a project (services.*.dns).
+func GrantKey(key string) bool { return keyTable[key] == classGrant }

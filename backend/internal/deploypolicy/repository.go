@@ -1,6 +1,9 @@
 package deploypolicy
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Repository is the data access for exceptions and for the stored service
 // configuration the policy re-checks.
@@ -40,5 +43,17 @@ type Repository interface {
 	// service ID; SaveLastCheck replaces it.
 	GetLastCheck(ctx context.Context, serviceID string) (*LastCheck, error)
 	ListLastChecks(ctx context.Context) (map[string]*LastCheck, error)
-	SaveLastCheck(ctx context.Context, serviceID, commitSHA string, values []PinnedValue) error
+	SaveLastCheck(ctx context.Context, serviceID, commitSHA string, values []PinnedValue, unreviewed []UnreviewedFinding) error
+
+	// ListServiceKeyGrants returns the compose key grants of a service's
+	// project; ListProjectKeyGrants a project's, newest first, limit
+	// before (beforeAt, beforeID) when beforeAt is set.
+	ListServiceKeyGrants(ctx context.Context, serviceID string) ([]KeyGrant, error)
+	ListProjectKeyGrants(ctx context.Context, projectID string, beforeAt time.Time, beforeID string, limit int) ([]KeyGrant, error)
+	// CreateKeyGrant adds a grant and its audit row in one transaction:
+	// ErrKeyGrantExists when the project has it, ErrProjectNotFound.
+	CreateKeyGrant(ctx context.Context, g NewKeyGrant) (*KeyGrant, error)
+	// RevokeKeyGrant removes a project's grant and writes its audit row in
+	// one transaction, or ErrKeyGrantNotFound.
+	RevokeKeyGrant(ctx context.Context, projectID, grantID, actorID, reason string) error
 }

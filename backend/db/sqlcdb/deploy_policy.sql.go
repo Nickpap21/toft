@@ -11,21 +11,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteComposeKeyGrant = `-- name: DeleteComposeKeyGrant :one
+DELETE FROM compose_key_grants WHERE id = $1 AND project_id = $2
+RETURNING key, value
+`
+
+type DeleteComposeKeyGrantParams struct {
+	ID        pgtype.UUID `json:"id"`
+	ProjectID pgtype.UUID `json:"project_id"`
+}
+
+type DeleteComposeKeyGrantRow struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func (q *Queries) DeleteComposeKeyGrant(ctx context.Context, arg DeleteComposeKeyGrantParams) (DeleteComposeKeyGrantRow, error) {
+	row := q.db.QueryRow(ctx, deleteComposeKeyGrant, arg.ID, arg.ProjectID)
+	var i DeleteComposeKeyGrantRow
+	err := row.Scan(&i.Key, &i.Value)
+	return i, err
+}
+
 const getPolicyCheck = `-- name: GetPolicyCheck :one
-SELECT commit_sha, checked_at, violations FROM service_deploy_policy_checks WHERE service_id = $1
+SELECT commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks WHERE service_id = $1
 `
 
 type GetPolicyCheckRow struct {
 	CommitSha  string             `json:"commit_sha"`
 	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
 	Violations []byte             `json:"violations"`
+	Unreviewed []byte             `json:"unreviewed"`
 }
 
 // The last deploy-time check of a service's compose file from a repository.
 func (q *Queries) GetPolicyCheck(ctx context.Context, serviceID pgtype.UUID) (GetPolicyCheckRow, error) {
 	row := q.db.QueryRow(ctx, getPolicyCheck, serviceID)
 	var i GetPolicyCheckRow
-	err := row.Scan(&i.CommitSha, &i.CheckedAt, &i.Violations)
+	err := row.Scan(
+		&i.CommitSha,
+		&i.CheckedAt,
+		&i.Violations,
+		&i.Unreviewed,
+	)
 	return i, err
 }
 
@@ -163,8 +191,55 @@ func (q *Queries) GetPolicyService(ctx context.Context, id pgtype.UUID) (GetPoli
 	return i, err
 }
 
+const getProjectOrg = `-- name: GetProjectOrg :one
+SELECT org_id::text FROM projects WHERE id = $1
+`
+
+func (q *Queries) GetProjectOrg(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getProjectOrg, id)
+	var org_id string
+	err := row.Scan(&org_id)
+	return org_id, err
+}
+
+const insertComposeKeyGrant = `-- name: InsertComposeKeyGrant :one
+INSERT INTO compose_key_grants (project_id, key, fingerprint, value, reason, granted_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT ON CONSTRAINT compose_key_grants_project_key_value DO NOTHING
+RETURNING id::text AS id, created_at
+`
+
+type InsertComposeKeyGrantParams struct {
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Key         string      `json:"key"`
+	Fingerprint string      `json:"fingerprint"`
+	Value       string      `json:"value"`
+	Reason      string      `json:"reason"`
+	GrantedBy   pgtype.UUID `json:"granted_by"`
+}
+
+type InsertComposeKeyGrantRow struct {
+	ID        string             `json:"id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Nothing when the project already allows that value of the key.
+func (q *Queries) InsertComposeKeyGrant(ctx context.Context, arg InsertComposeKeyGrantParams) (InsertComposeKeyGrantRow, error) {
+	row := q.db.QueryRow(ctx, insertComposeKeyGrant,
+		arg.ProjectID,
+		arg.Key,
+		arg.Fingerprint,
+		arg.Value,
+		arg.Reason,
+		arg.GrantedBy,
+	)
+	var i InsertComposeKeyGrantRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
+	return i, err
+}
+
 const listPolicyChecks = `-- name: ListPolicyChecks :many
-SELECT service_id::text AS service_id, commit_sha, checked_at, violations FROM service_deploy_policy_checks
+SELECT service_id::text AS service_id, commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks
 `
 
 type ListPolicyChecksRow struct {
@@ -172,6 +247,7 @@ type ListPolicyChecksRow struct {
 	CommitSha  string             `json:"commit_sha"`
 	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
 	Violations []byte             `json:"violations"`
+	Unreviewed []byte             `json:"unreviewed"`
 }
 
 func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, error) {
@@ -188,6 +264,7 @@ func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, 
 			&i.CommitSha,
 			&i.CheckedAt,
 			&i.Violations,
+			&i.Unreviewed,
 		); err != nil {
 			return nil, err
 		}
@@ -329,6 +406,126 @@ func (q *Queries) ListPolicyServices(ctx context.Context) ([]ListPolicyServicesR
 	return items, nil
 }
 
+const listProjectComposeKeyGrants = `-- name: ListProjectComposeKeyGrants :many
+SELECT g.id::text AS id, g.key, g.fingerprint, g.value, g.reason, COALESCE(g.granted_by::text, '')::text AS granted_by,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email, g.created_at
+FROM compose_key_grants g
+LEFT JOIN users u ON u.id = g.granted_by
+WHERE g.project_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (g.created_at, g.id) < ($2::timestamptz, $3::uuid))
+ORDER BY g.created_at DESC, g.id DESC
+LIMIT $4
+`
+
+type ListProjectComposeKeyGrantsParams struct {
+	ProjectID pgtype.UUID        `json:"project_id"`
+	BeforeAt  pgtype.Timestamptz `json:"before_at"`
+	BeforeID  pgtype.UUID        `json:"before_id"`
+	Lim       int32              `json:"lim"`
+}
+
+type ListProjectComposeKeyGrantsRow struct {
+	ID             string             `json:"id"`
+	Key            string             `json:"key"`
+	Fingerprint    string             `json:"fingerprint"`
+	Value          string             `json:"value"`
+	Reason         string             `json:"reason"`
+	GrantedBy      string             `json:"granted_by"`
+	GrantedByName  string             `json:"granted_by_name"`
+	GrantedByEmail string             `json:"granted_by_email"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+// A project's grants, newest first, a page at a time.
+func (q *Queries) ListProjectComposeKeyGrants(ctx context.Context, arg ListProjectComposeKeyGrantsParams) ([]ListProjectComposeKeyGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectComposeKeyGrants,
+		arg.ProjectID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectComposeKeyGrantsRow{}
+	for rows.Next() {
+		var i ListProjectComposeKeyGrantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Fingerprint,
+			&i.Value,
+			&i.Reason,
+			&i.GrantedBy,
+			&i.GrantedByName,
+			&i.GrantedByEmail,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceComposeKeyGrants = `-- name: ListServiceComposeKeyGrants :many
+SELECT g.id::text AS id, g.key, g.fingerprint, g.value, g.reason, COALESCE(g.granted_by::text, '')::text AS granted_by,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email, g.created_at
+FROM compose_key_grants g
+LEFT JOIN users u ON u.id = g.granted_by
+WHERE g.project_id = (SELECT COALESCE(e.project_id, s.project_id) FROM services s
+                      LEFT JOIN environments e ON e.id = s.environment_id WHERE s.id = $1)
+`
+
+type ListServiceComposeKeyGrantsRow struct {
+	ID             string             `json:"id"`
+	Key            string             `json:"key"`
+	Fingerprint    string             `json:"fingerprint"`
+	Value          string             `json:"value"`
+	Reason         string             `json:"reason"`
+	GrantedBy      string             `json:"granted_by"`
+	GrantedByName  string             `json:"granted_by_name"`
+	GrantedByEmail string             `json:"granted_by_email"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+// The grants of the project a service belongs to (a preview's copy is in
+// its original's project), with who granted each.
+func (q *Queries) ListServiceComposeKeyGrants(ctx context.Context, serviceID pgtype.UUID) ([]ListServiceComposeKeyGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceComposeKeyGrants, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServiceComposeKeyGrantsRow{}
+	for rows.Next() {
+		var i ListServiceComposeKeyGrantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Fingerprint,
+			&i.Value,
+			&i.Reason,
+			&i.GrantedBy,
+			&i.GrantedByName,
+			&i.GrantedByEmail,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const repinPolicyValues = `-- name: RepinPolicyValues :execrows
 UPDATE service_deploy_policy_exceptions e
 SET allowed_values = (
@@ -360,20 +557,27 @@ func (q *Queries) RepinPolicyValues(ctx context.Context, arg RepinPolicyValuesPa
 }
 
 const upsertPolicyCheck = `-- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations)
-VALUES ($1, $2, NOW(), $3)
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed)
+VALUES ($1, $2, NOW(), $3, $4)
 ON CONFLICT (service_id) DO UPDATE
-SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations
+SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
+    unreviewed = EXCLUDED.unreviewed
 `
 
 type UpsertPolicyCheckParams struct {
 	ServiceID  pgtype.UUID `json:"service_id"`
 	CommitSha  string      `json:"commit_sha"`
 	Violations []byte      `json:"violations"`
+	Unreviewed []byte      `json:"unreviewed"`
 }
 
 func (q *Queries) UpsertPolicyCheck(ctx context.Context, arg UpsertPolicyCheckParams) error {
-	_, err := q.db.Exec(ctx, upsertPolicyCheck, arg.ServiceID, arg.CommitSha, arg.Violations)
+	_, err := q.db.Exec(ctx, upsertPolicyCheck,
+		arg.ServiceID,
+		arg.CommitSha,
+		arg.Violations,
+		arg.Unreviewed,
+	)
 	return err
 }
 
