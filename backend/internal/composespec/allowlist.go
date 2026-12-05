@@ -44,7 +44,8 @@ const (
 
 // Unreviewed loads src and returns a violation for every key in it that Toft
 // hasn't reviewed, as either walk finds it: the raw walk over the YAML of
-// every file Compose reads, and the loaded walk over compose-go's project. A
+// every file Compose reads, and the loaded walk over compose-go's project;
+// and for every value outside its key's reviewed set (unreviewedValues). A
 // file that doesn't load gives none: the policy refuses it already.
 //
 // ponytail: loads the file a second time beside InspectLimits; fold it in
@@ -58,7 +59,7 @@ func Unreviewed(ctx context.Context, src Source) []Violation {
 	f := &findings{seen: map[string]bool{}}
 	walkRaw(src, f.add)
 	walkLoaded(project, f.add)
-	return f.vs
+	return append(f.vs, unreviewedValues(project)...)
 }
 
 type findings struct {
