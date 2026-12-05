@@ -10,14 +10,14 @@ import (
 
 // valueFindings loads a stack of one service web (plus db) and returns the
 // value findings by field.
-func valueFindings(t *testing.T, web string, more string) map[string]string {
+func valueFindings(t *testing.T, web, more string, isolated bool) map[string]string {
 	t.Helper()
 	src := inlineSource("services:\n  web:\n    image: alpine\n" + web + "  db:\n    image: alpine\n" + more)
 	p, vs, err := Load(context.Background(), src)
 	require.NoError(t, err)
 	require.Empty(t, vs)
 	got := map[string]string{}
-	for _, v := range unreviewedValues(p) {
+	for _, v := range unreviewedValues(p, isolated) {
 		got[v.Field] = v.Value
 	}
 	return got
@@ -26,6 +26,7 @@ func valueFindings(t *testing.T, web string, more string) map[string]string {
 func TestUnreviewedValues(t *testing.T) {
 	for name, tc := range map[string]struct {
 		web, more string
+		isolated  bool
 		want      map[string]string
 	}{
 		"namespaces accepted": {
@@ -37,9 +38,16 @@ func TestUnreviewedValues(t *testing.T) {
 			want: map[string]string{"services.web.pid": "weird", "services.web.ipc": "none",
 				"services.web.uts": "shareable", "services.web.userns_mode": "service:nope"},
 		},
+		"network_mode bridge":  {web: "    network_mode: bridge\n", want: map[string]string{}},
+		"network_mode none":    {web: "    network_mode: none\n", isolated: true, want: map[string]string{}},
+		"network_mode service": {web: "    network_mode: service:db\n", isolated: true, want: map[string]string{}},
+		"network_mode bridge, isolated": {web: "    network_mode: bridge\n", isolated: true,
+			want: map[string]string{"services.web.network_mode": "bridge"}},
+		"network_mode a network's name": {web: "    network_mode: someones_net\n",
+			want: map[string]string{"services.web.network_mode": "someones_net"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, valueFindings(t, tc.web, tc.more))
+			assert.Equal(t, tc.want, valueFindings(t, tc.web, tc.more, tc.isolated))
 		})
 	}
 }
@@ -48,13 +56,15 @@ func TestUnreviewedValues(t *testing.T) {
 func TestValuesLeftToRulesAreRefused(t *testing.T) {
 	for _, web := range []string{
 		"    pid: host\n", "    ipc: container:x\n", "    uts: HOST\n", "    userns_mode: host\n", "    cgroup: host\n",
+		"    network_mode: host\n", "    network_mode: container:x\n", "    network_mode: cafe12\n",
+		"    network_mode: toft-build\n",
 	} {
 		t.Run(web, func(t *testing.T) {
 			src := inlineSource("services:\n  web:\n    image: alpine\n" + web)
 			p, vs, err := Load(context.Background(), src)
 			require.NoError(t, err)
 			require.Empty(t, vs)
-			assert.Empty(t, unreviewedValues(p))
+			assert.Empty(t, unreviewedValues(p, false))
 			assert.NotEmpty(t, Check(p, src.Root))
 		})
 	}

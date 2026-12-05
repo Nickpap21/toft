@@ -59,7 +59,7 @@ func Unreviewed(ctx context.Context, src Source) []Violation {
 	f := &findings{seen: map[string]bool{}}
 	walkRaw(src, f.add)
 	walkLoaded(project, f.add)
-	return append(f.vs, unreviewedValues(project)...)
+	return append(f.vs, unreviewedValues(project, src.AppNetworks.Isolated)...)
 }
 
 type findings struct {

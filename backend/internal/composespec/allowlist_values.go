@@ -14,9 +14,10 @@ import (
 const RuleUnreviewedValue Rule = "unreviewed_value"
 
 // unreviewedValues reads the loaded project (the raw text may still hold
-// ${…}), services of inactive profiles included. A value a named rule owns
+// ${…}), services of inactive profiles included. isolated is
+// TOFT_APP_NETWORKS=isolated. A value a named rule owns
 // is left to Check, which refuses it unless an exception allows it.
-func unreviewedValues(p *types.Project) []Violation {
+func unreviewedValues(p *types.Project, isolated bool) []Violation {
 	var vs []Violation
 	add := func(service, field, val, accepted string) {
 		vs = append(vs, Violation{Rule: RuleUnreviewedValue, Service: service, Field: field, Value: val,
@@ -51,6 +52,19 @@ func unreviewedValues(p *types.Project) []Violation {
 				}
 				add(name, f(ns.field), ns.val, accepted)
 			}
+		}
+
+		v := strings.ToLower(strings.TrimSpace(s.NetworkMode))
+		switch {
+		case v == "host", strings.HasPrefix(v, types.ContainerPrefix): // network_mode_host, container_namespace
+		case isBuilderNetwork(v), networkIDPattern.MatchString(v): // reserved_name
+		case v == "", v == "none", v == "bridge" && !isolated, ofStack(strings.TrimSpace(s.NetworkMode)):
+		default:
+			accepted := "none or service:<a service of this stack>, or leave it unset"
+			if !isolated {
+				accepted = "bridge, none or service:<a service of this stack>, or leave it unset"
+			}
+			add(name, f("network_mode"), s.NetworkMode, accepted)
 		}
 	}
 	return vs
