@@ -48,6 +48,22 @@ func TestUnreviewedValues(t *testing.T) {
 		"network driver bridge": {more: "networks:\n  a:\n    driver: bridge\n  b: {}\n", want: map[string]string{}},
 		"network driver overlay": {more: "networks:\n  a:\n    driver: overlay\n",
 			want: map[string]string{"networks.a.driver": "overlay"}},
+		"build caches accepted": {
+			web: "    build:\n      context: .\n      cache_from: [\"type=registry,ref=r.example/app:cache\", r.example/app:latest]\n" +
+				"      cache_to: [type=inline]\n",
+			want: map[string]string{},
+		},
+		"build caches outside the set": {
+			web: "    build:\n      context: .\n      cache_from: [\"ref=r.example/app\", \"type=registry,type=s3\", \"\\\"type=s3\\\"\"]\n" +
+				"      cache_to: [\"type=s3,bucket=b\", \"type=gha\"]\n",
+			want: map[string]string{
+				"services.web.build.cache_from[0]": "ref=r.example/app",
+				"services.web.build.cache_from[1]": "type=registry,type=s3",
+				"services.web.build.cache_from[2]": "\"type=s3\"",
+				"services.web.build.cache_to[0]":   "type=s3,bucket=b",
+				"services.web.build.cache_to[1]":   "type=gha",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, valueFindings(t, tc.web, tc.more, tc.isolated))
@@ -61,6 +77,7 @@ func TestValuesLeftToRulesAreRefused(t *testing.T) {
 		"    pid: host\n", "    ipc: container:x\n", "    uts: HOST\n", "    userns_mode: host\n", "    cgroup: host\n",
 		"    network_mode: host\n", "    network_mode: container:x\n", "    network_mode: cafe12\n",
 		"    network_mode: toft-build\n", "networks:\n  a:\n    driver: macvlan\n", "networks:\n  a:\n    driver: Host\n",
+		"    build:\n      context: .\n      cache_to: [\"type=local,dest=/tmp/c\"]\n",
 	} {
 		t.Run(web, func(t *testing.T) {
 			src := inlineSource("services:\n  web:\n    image: alpine\n" + web)

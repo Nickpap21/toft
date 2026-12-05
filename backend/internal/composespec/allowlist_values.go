@@ -1,6 +1,7 @@
 package composespec
 
 import (
+	"encoding/csv"
 	"fmt"
 	"strings"
 
@@ -66,6 +67,18 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 			}
 			add(name, f("network_mode"), s.NetworkMode, accepted)
 		}
+		if s.Build != nil {
+			for _, list := range []struct {
+				name    string
+				entries types.StringList
+			}{{"cache_from", s.Build.CacheFrom}, {"cache_to", s.Build.CacheTo}} {
+				for i, e := range list.entries {
+					if !reviewedCache(e) {
+						add(name, fmt.Sprintf("%s[%d]", f("build."+list.name), i), e, "type=registry, type=inline or an image reference")
+					}
+				}
+			}
+		}
 	}
 	for _, key := range sortedKeys(p.Networks) {
 		switch d := p.Networks[key].Driver; strings.ToLower(d) {
@@ -76,4 +89,31 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 		}
 	}
 	return vs
+}
+
+// reviewedCache reports whether a build cache entry is a bare image
+// reference or, in buildx's CSV form, of type registry or inline. type=local
+// stays with its rule (external_ref).
+func reviewedCache(e string) bool {
+	if strings.Contains(strings.ToLower(e), "type=local") {
+		return true
+	}
+	if !strings.ContainsAny(e, "=,") {
+		return true
+	}
+	fields, err := csv.NewReader(strings.NewReader(e)).Read()
+	if err != nil {
+		return false
+	}
+	typ := ""
+	for _, field := range fields {
+		k, v, _ := strings.Cut(field, "=")
+		if strings.EqualFold(strings.TrimSpace(k), "type") {
+			if typ != "" {
+				return false
+			}
+			typ = strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	return typ == "registry" || typ == "inline"
 }
