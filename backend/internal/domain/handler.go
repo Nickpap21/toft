@@ -100,7 +100,8 @@ func (h *Handler) handleCreate(c *gin.Context) {
 		return
 	}
 
-	var input CreateInput
+	// tls_enabled left out is true: decoding leaves an absent field as it was.
+	input := CreateInput{TLSEnabled: true}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		respond.Error(c, http.StatusBadRequest, "Invalid request body")
 		return

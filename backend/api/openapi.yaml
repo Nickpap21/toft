@@ -18914,6 +18914,7 @@ components:
           maxLength: 253
         tls_enabled:
           type: boolean
+          default: true
         redirect_to:
           type: string
           nullable: true

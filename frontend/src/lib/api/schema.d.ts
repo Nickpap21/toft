@@ -9841,7 +9841,8 @@ export interface components {
         };
         DomainCreateInput: {
             hostname: string;
-            tls_enabled?: boolean;
+            /** @default true */
+            tls_enabled: boolean;
             /** @description Redirect to this domain of the same service instead of serving the app. Adding a name with its www, the target is added first. */
             redirect_to?: string | null;
             /** @default true */
