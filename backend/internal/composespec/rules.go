@@ -111,6 +111,10 @@ type Violation struct {
 	// grantable rules; a deploy policy exception approves them (K3).
 	Value string `json:"value,omitempty"`
 	Image string `json:"image,omitempty"`
+	// Key is the compose allowlist's row of an unreviewed key an operator
+	// can allow for the project (services.*.dns), with Value its value as
+	// canonical JSON; "" otherwise.
+	Key string `json:"-"`
 	// State and Fingerprint are the deploy policy's (internal/deploypolicy):
 	// whether an exception covers the violation, and the hash of its rule,
 	// service, field, value and image taken before secrets are redacted.
