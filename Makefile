@@ -10,7 +10,7 @@
         db-env-migrate db-backfill db-backfill-envs \
         backend-dev frontend-dev \
         network-rollback boards \
-        test test-linux test-db test-db-down lint audit clean reset
+        test test-linux test-db test-db-url test-db-down lint audit clean reset
 
 # ─── Defaults ─────────────────────────────────────────────────────────────────
 # docker-compose.git.yml: git hosting (D-71); toft upgrade leaves it out under TOFT_GIT=off.
@@ -237,20 +237,28 @@ test-linux: test-db ## The backend tests as CI runs them, on Linux in Docker (so
 
 # The Postgres-backed tests' server (internal/testdb): the image docker-compose.yml
 # pins, on tmpfs, reachable on 127.0.0.1 only. Each test makes and drops its own
-# database there. Run them with TOFT_TEST_DATABASE_URL='$(TEST_DB_URL)'.
-TEST_DB        = toft-test-postgres
-TEST_DB_URL    = postgres://postgres:toft@127.0.0.1:55432/postgres?sslmode=disable
+# database there. Run them with TOFT_TEST_DATABASE_URL="$(make -s test-db-url)".
+# One server per checkout, so two worktrees' tests never share one: its name and
+# port come from the checkout's path, or from TOFT_TEST_DB and TOFT_TEST_DB_PORT.
+TEST_DB_SUM      := $(shell printf %s "$(CURDIR)" | cksum | cut -d' ' -f1)
+TOFT_TEST_DB      ?= toft-test-postgres-$(TEST_DB_SUM)
+TOFT_TEST_DB_PORT ?= $(shell echo $$((50000 + $(TEST_DB_SUM) % 10000)))
+TEST_DB        = $(TOFT_TEST_DB)
+TEST_DB_URL    = postgres://postgres:toft@127.0.0.1:$(TOFT_TEST_DB_PORT)/postgres?sslmode=disable
 TEST_DB_URL_IN = postgres://postgres:toft@127.0.0.1:5432/postgres?sslmode=disable
 
 test-db: ## Start the Postgres the database tests use (TOFT_TEST_DATABASE_URL), unless it runs the pinned image already
 	@img=$$(sed -n '/^  postgres:/,/image:/s/^ *image: *//p' docker-compose.yml); \
 	test "$$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' $(TEST_DB) 2>/dev/null)" = "true $$img" || { \
 		docker rm -f $(TEST_DB) >/dev/null 2>&1; \
-		docker run -d --name $(TEST_DB) -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=toft --tmpfs /var/lib/postgresql/data \
+		docker run -d --name $(TEST_DB) -p 127.0.0.1:$(TOFT_TEST_DB_PORT):5432 -e POSTGRES_PASSWORD=toft --tmpfs /var/lib/postgresql/data \
 			"$$img" >/dev/null; }
 	@for i in $$(seq 30); do docker exec $(TEST_DB) pg_isready -q -U postgres -h 127.0.0.1 && exit 0; sleep 1; done; \
 		echo "$(TEST_DB) did not start"; docker logs $(TEST_DB) | tail -20; exit 1
 	@echo "TOFT_TEST_DATABASE_URL='$(TEST_DB_URL)'"
+
+test-db-url: ## Print this checkout's TOFT_TEST_DATABASE_URL
+	@echo '$(TEST_DB_URL)'
 
 test-db-down: ## Remove the database tests' Postgres
 	docker rm -f $(TEST_DB)
