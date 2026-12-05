@@ -88,7 +88,7 @@ jobs:
         run: make -C .. test-db
       # The runner's own Compose and buildx are whatever its image has. The
       # tests run on the releases the panel's image ships
-      # (backend/docker-plugins.pin), and a stack is built only with a
+      # (backend/internal/dockerplugins/docker-plugins.pin), and a stack is built only with a
       # Compose outside 2.38.0 to 2.39.2 (builder.FirstUp): the tests that
       # build one would be refused on those.
       - name: Docker Compose and buildx (the pinned releases, not the runner's)
@@ -348,7 +348,7 @@ jobs:
           go test -run '^TestAServicesVariablesSetNoSourcePolicy$' -v ./internal/docker/ | tee policy.log
           grep -q -- '^--- PASS: TestAServicesVariablesSetNoSourcePolicy (' policy.log
       # After the test: a newest Compose that fails it shows as that.
-      - name: the pinned Compose and buildx are the newest releases (backend/docker-plugins.pin)
+      - name: the pinned Compose and buildx are the newest releases (backend/internal/dockerplugins/docker-plugins.pin)
         run: |
           r=0
           ../scripts/docker-plugin.sh compose current || r=1

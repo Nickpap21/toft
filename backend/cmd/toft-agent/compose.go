@@ -183,6 +183,19 @@ func (m *rollouts) composeUp(ctx context.Context, id string, c rollout.ComposeUp
 	// nothing yet: the running stack is untouched, and checking its old
 	// containers against the new routes would take it down.
 	host := composeHost{clean: clean, run: run}
+	// The panel put the Compose it pins on this server before it handed
+	// the up over, and names it. The agent asks the docker the up runs on,
+	// with the up's own config: another answer is a Compose docker found
+	// somewhere else, and nothing runs on it.
+	if c.ComposeVersion != "" {
+		out, err := host.Output(ctx, []string{"DOCKER_CONFIG=" + cfg}, "docker", "compose", "version", "--short")
+		if got := strings.TrimSpace(out); err != nil || got != c.ComposeVersion {
+			if err != nil {
+				got = err.Error()
+			}
+			return fail(fmt.Sprintf("docker compose on this server answers %q, not the %s Toft deploys with, so the agent ran no compose command. Deploy again; if it says the same, check that the agent runs as root: Toft keeps its Compose in /root/.docker/cli-plugins", got, c.ComposeVersion))
+		}
+	}
 	// A panel that names no builder is one from before the builder was its
 	// to describe (a panel rolled back): the agent builds on its own, never
 	// on Docker's. Whichever it is, the agent asks this server's firewall

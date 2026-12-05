@@ -91,18 +91,52 @@ listed under it, with the fix for any that fail.
 
 1. Refuses the server if a requirement isn't met.
 2. Installs Docker from `get.docker.com` if it's missing.
-3. Creates the proxy's network and starts Traefik with a Let's Encrypt
+3. Installs the Docker Compose and buildx this release of Toft builds and
+   deploys with ([below](#tofts-docker-compose-and-buildx)).
+4. Creates the proxy's network and starts Traefik with a Let's Encrypt
    resolver ([Domains and TLS](/toft/guide/domains/)).
-4. Enables `ufw` if no firewall is active: SSH on the server's SSH port, 80
+5. Enables `ufw` if no firewall is active: SSH on the server's SSH port, 80
    and 443 open, everything else inbound denied. An active `ufw` is left as it
    is. It installs `fail2ban` for SSH.
-5. Loads the [host firewall](#the-host-firewall) for app containers.
-6. Sets up the backup script and timer ([Backups](/toft/guide/backups/)).
-7. Turns on automatic security updates with `unattended-upgrades`.
+6. Loads the [host firewall](#the-host-firewall) for app containers.
+7. Sets up the backup script and timer ([Backups](/toft/guide/backups/)).
+8. Turns on automatic security updates with `unattended-upgrades`.
 
 `ufw`, `fail2ban`, `nftables` and `unattended-upgrades` are installed with
-`apt-get` when missing. Steps 4 to 7 are not fatal: a failure logs a warning
+`apt-get` when missing. Steps 5 to 8 are not fatal: a failure logs a warning
 and the run goes on.
+
+### Toft's Docker Compose and buildx
+
+Every server builds and deploys with the same Docker Compose and buildx as
+the panel: the two versions a release of Toft was tested with, not the ones
+the server's packages happen to have. Toft keeps them in root's own plugin
+directory, where the `docker` command looks before the packages':
+
+```
+/root/.docker/cli-plugins/docker-compose
+/root/.docker/cli-plugins/docker-buildx
+```
+
+- Toft manages these two files. Provisioning installs them, and every build
+  and every deploy of a Compose stack on the server checks them first: a file
+  that is missing, or isn't the version Toft pins, is replaced, and the
+  deploy's log says so. One you put there yourself is replaced too.
+- They are downloaded on the server from the projects' releases on
+  `github.com`, and installed only when their SHA-256 is the one this release
+  of Toft carries. The server needs to reach `github.com` and the host its
+  downloads come from (`release-assets.githubusercontent.com` today) for
+  that: once when it is provisioned, and once after an upgrade of Toft that
+  moves either version. A server that has both downloads nothing, and the
+  deploy's log says nothing of it.
+- If a server can't get them, the deploy is refused before anything is built
+  or started, and its log says why. What is running stays as it is.
+- The packages (`docker-compose-plugin`, `docker-buildx-plugin`) stay
+  installed and Toft doesn't use them. **Update Docker** still updates them;
+  that changes nothing for Toft's builds and deploys.
+- If a Docker config on the server names another plugin directory that has a
+  Compose or buildx of its own, `docker` runs that one first. Toft refuses to
+  deploy with it and names the version it found.
 
 ## Add a server with the agent
 
