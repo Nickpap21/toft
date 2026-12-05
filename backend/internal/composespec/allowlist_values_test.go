@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +65,16 @@ func TestUnreviewedValues(t *testing.T) {
 				"services.web.build.cache_to[1]":   "type=gha",
 			},
 		},
+		"restart, pull_policy and conditions accepted": {
+			web:  "    restart: on-failure:5\n    pull_policy: every_2h30m\n    depends_on:\n      db:\n        condition: service_healthy\n",
+			more: "    restart: \"no\"\n    pull_policy: if_not_present\n",
+			want: map[string]string{},
+		},
+		"restart and pull_policy outside the set": {
+			web:  "    restart: sometimes\n    pull_policy: always\n",
+			more: "    restart: on-failure:-1\n",
+			want: map[string]string{"services.web.restart": "sometimes", "services.db.restart": "on-failure:-1"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, valueFindings(t, tc.web, tc.more, tc.isolated))
@@ -88,4 +99,15 @@ func TestValuesLeftToRulesAreRefused(t *testing.T) {
 			assert.NotEmpty(t, Check(p, src.Root))
 		})
 	}
+}
+
+// compose-go's schema refuses these today; the check holds if a later one
+// widens it.
+func TestPullPolicyAndConditionPastTheSchema(t *testing.T) {
+	assert.False(t, reviewedPullPolicy("hourly"))
+	p := &types.Project{Services: types.Services{"web": {Name: "web", DependsOn: types.DependsOnConfig{
+		"db": {Condition: "service_whenever"}}}, "db": {Name: "db"}}}
+	assert.Equal(t, []Violation{{Rule: RuleUnreviewedValue, Service: "web", Field: "services.web.depends_on.db.condition",
+		Value: "service_whenever", Message: `Toft doesn't run "service_whenever" here. Use service_started, service_healthy or service_completed_successfully`}},
+		unreviewedValues(p, false))
 }

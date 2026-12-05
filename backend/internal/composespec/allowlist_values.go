@@ -3,6 +3,7 @@ package composespec
 import (
 	"encoding/csv"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -67,6 +68,19 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 			}
 			add(name, f("network_mode"), s.NetworkMode, accepted)
 		}
+		if !reviewedRestart(s.Restart) {
+			add(name, f("restart"), s.Restart, `"no", always, on-failure, on-failure:<retries> or unless-stopped`)
+		}
+		if !reviewedPullPolicy(s.PullPolicy) {
+			add(name, f("pull_policy"), s.PullPolicy, "always, never, missing, build, refresh, daily, weekly or every_<duration>")
+		}
+		for _, dep := range sortedKeys(s.DependsOn) {
+			switch c := s.DependsOn[dep].Condition; c {
+			case "", types.ServiceConditionStarted, types.ServiceConditionHealthy, types.ServiceConditionCompletedSuccessfully:
+			default:
+				add(name, f("depends_on."+dep+".condition"), c, "service_started, service_healthy or service_completed_successfully")
+			}
+		}
 		if s.Build != nil {
 			for _, list := range []struct {
 				name    string
@@ -116,4 +130,30 @@ func reviewedCache(e string) bool {
 		}
 	}
 	return typ == "registry" || typ == "inline"
+}
+
+// reviewedRestart: Compose's restart policies.
+func reviewedRestart(r string) bool {
+	switch r {
+	case "", types.RestartPolicyNo, types.RestartPolicyAlways, types.RestartPolicyOnFailure, types.RestartPolicyUnlessStopped:
+		return true
+	}
+	n, ok := strings.CutPrefix(r, types.RestartPolicyOnFailure+":")
+	return ok && retriesPattern.MatchString(n)
+}
+
+var retriesPattern = regexp.MustCompile(`^[0-9]+$`)
+
+// everyPattern is compose-spec.json's pull_policy every_<duration>.
+var everyPattern = regexp.MustCompile(`^every_([0-9]+[wdhms])+$`)
+
+// reviewedPullPolicy: Compose's pull policies (compose-go reads
+// if_not_present as missing).
+func reviewedPullPolicy(p string) bool {
+	switch p {
+	case "", types.PullPolicyAlways, types.PullPolicyNever, types.PullPolicyMissing, types.PullPolicyBuild,
+		types.PullPolicyRefresh, "daily", "weekly":
+		return true
+	}
+	return everyPattern.MatchString(p)
 }
