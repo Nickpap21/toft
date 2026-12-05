@@ -92,13 +92,56 @@ WHERE e.service_id = sqlc.arg(service_id)
 
 -- name: GetPolicyCheck :one
 -- The last deploy-time check of a service's compose file from a repository.
-SELECT commit_sha, checked_at, violations FROM service_deploy_policy_checks WHERE service_id = $1;
+SELECT commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks WHERE service_id = $1;
 
 -- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations)
-VALUES ($1, $2, NOW(), $3)
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed)
+VALUES ($1, $2, NOW(), $3, $4)
 ON CONFLICT (service_id) DO UPDATE
-SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations;
+SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
+    unreviewed = EXCLUDED.unreviewed;
 
 -- name: ListPolicyChecks :many
-SELECT service_id::text AS service_id, commit_sha, checked_at, violations FROM service_deploy_policy_checks;
+SELECT service_id::text AS service_id, commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks;
+
+-- name: ListServiceComposeKeyGrants :many
+-- The grants of the project a service belongs to (a preview's copy is in
+-- its original's project), with who granted each.
+SELECT g.id::text AS id, g.key, g.fingerprint, g.value, g.reason, COALESCE(g.granted_by::text, '')::text AS granted_by,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email, g.created_at
+FROM compose_key_grants g
+LEFT JOIN users u ON u.id = g.granted_by
+WHERE g.project_id = (SELECT COALESCE(e.project_id, s.project_id) FROM services s
+                      LEFT JOIN environments e ON e.id = s.environment_id WHERE s.id = sqlc.arg(service_id));
+
+-- name: ListProjectComposeKeyGrants :many
+-- A project's grants, newest first, a page at a time.
+SELECT g.id::text AS id, g.key, g.fingerprint, g.value, g.reason, COALESCE(g.granted_by::text, '')::text AS granted_by,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email, g.created_at
+FROM compose_key_grants g
+LEFT JOIN users u ON u.id = g.granted_by
+WHERE g.project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(before_at)::timestamptz IS NULL
+       OR (g.created_at, g.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY g.created_at DESC, g.id DESC
+LIMIT sqlc.arg(lim);
+
+-- name: GetProjectOrg :one
+-- '' when the project's workspace is gone (org_id is SET NULL).
+SELECT COALESCE(org_id::text, '')::text AS org_id FROM projects WHERE id = $1;
+
+-- name: InsertComposeKeyGrant :one
+-- Nothing when the project already allows that value of the key.
+WITH ins AS (
+    INSERT INTO compose_key_grants (project_id, key, fingerprint, value, reason, granted_by)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    ON CONFLICT ON CONSTRAINT compose_key_grants_project_key_value DO NOTHING
+    RETURNING id, created_at, granted_by
+)
+SELECT ins.id::text AS id, ins.created_at,
+       COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email
+FROM ins LEFT JOIN users u ON u.id = ins.granted_by;
+
+-- name: DeleteComposeKeyGrant :one
+DELETE FROM compose_key_grants WHERE id = $1 AND project_id = $2
+RETURNING key, value;

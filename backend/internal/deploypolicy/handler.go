@@ -3,10 +3,12 @@ package deploypolicy
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/Nickpap21/toft/backend/pkg/middleware"
 	"github.com/Nickpap21/toft/backend/pkg/respond"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -27,7 +29,7 @@ func NewHandler(svc *Service, log *zap.Logger) *Handler {
 //
 // Granting and revoking an exception ask for the operator's password (D-23's
 // re-authentication, D-53, D-56): a session with a recent proof only, never
-// an API key.
+// an API key. So do a project's compose key grants.
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	svc := rg.Group("/services/:serviceID/deploy-policy")
 	{
@@ -36,6 +38,12 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 		svc.DELETE("/exception", h.revokeException)
 	}
 	rg.GET("/deploy-policy/violations", h.report)
+	grants := rg.Group("/projects/:projectID/compose-key-grants")
+	{
+		grants.GET("", h.listKeyGrants)
+		grants.POST("", h.grantKey)
+		grants.DELETE("/:grantID", h.revokeKeyGrant)
+	}
 }
 
 func (h *Handler) getServicePolicy(c *gin.Context) {
@@ -97,6 +105,78 @@ func (h *Handler) revokeException(c *gin.Context) {
 	respond.NoContent(c)
 }
 
+func (h *Handler) listKeyGrants(c *gin.Context) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limit < 1 || limit > 200 {
+		respond.ErrorData(c, http.StatusBadRequest, "limit is 1 to 200", gin.H{"code": "bad_limit"})
+		return
+	}
+	at, id, err := respond.ParseCursor(c.Query("cursor"))
+	if err == nil && id != "" {
+		_, err = uuid.Parse(id)
+	}
+	if err != nil {
+		respond.ErrorData(c, http.StatusBadRequest, "cursor is not one this API issued", gin.H{"code": "bad_cursor"})
+		return
+	}
+	gs, more, err := h.svc.ListComposeKeyGrants(c.Request.Context(), middleware.UserIDFrom(c), middleware.OrgIDFrom(c), c.Param("projectID"), at, id, limit)
+	if err != nil {
+		h.writeError(c, err, "failed to list the compose key grants")
+		return
+	}
+	next := ""
+	if more {
+		last := gs[len(gs)-1]
+		next = respond.Cursor(last.CreatedAt, last.ID)
+	}
+	respond.JSONPage(c, http.StatusOK, gs, next)
+}
+
+// GrantKeyInput is the POST /projects/:projectID/compose-key-grants body:
+// the finding at field of the service, at the value the operator was shown.
+type GrantKeyInput struct {
+	ServiceID string `json:"service_id" binding:"required"`
+	Field     string `json:"field" binding:"required"`
+	Value     string `json:"value" binding:"required"`
+	Reason    string `json:"reason" binding:"required,max=1000"`
+}
+
+func (h *Handler) grantKey(c *gin.Context) {
+	if !h.operatorWithPassword(c) {
+		return
+	}
+	var in GrantKeyInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		respond.Error(c, http.StatusBadRequest, "service_id, field, value and reason are required")
+		return
+	}
+	g, err := h.svc.GrantComposeKey(c.Request.Context(), middleware.UserIDFrom(c), c.Param("projectID"),
+		KeyGrantInput{ServiceID: in.ServiceID, Field: in.Field, Value: in.Value, Reason: in.Reason})
+	if err != nil {
+		h.writeError(c, err, "failed to grant the compose key")
+		return
+	}
+	respond.JSON(c, http.StatusCreated, g)
+}
+
+func (h *Handler) revokeKeyGrant(c *gin.Context) {
+	if !h.operatorWithPassword(c) {
+		return
+	}
+	var in RevokeExceptionInput
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			respond.Error(c, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
+	if err := h.svc.RevokeComposeKey(c.Request.Context(), middleware.UserIDFrom(c), c.Param("projectID"), c.Param("grantID"), in.Reason); err != nil {
+		h.writeError(c, err, "failed to revoke the compose key grant")
+		return
+	}
+	respond.NoContent(c)
+}
+
 func (h *Handler) report(c *gin.Context) {
 	r, err := h.svc.Report(c.Request.Context(), middleware.UserIDFrom(c))
 	if err != nil {
@@ -125,6 +205,12 @@ func (h *Handler) writeError(c *gin.Context, err error, internalMsg string) {
 		respond.Error(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrServiceNotFound):
 		respond.Error(c, http.StatusNotFound, "service not found")
+	case errors.Is(err, ErrProjectNotFound), errors.Is(err, ErrKeyGrantNotFound):
+		respond.ErrorData(c, http.StatusNotFound, err.Error(), gin.H{"code": "not_found"})
+	case errors.Is(err, ErrKeyGrantExists):
+		respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "grant_exists"})
+	case errors.Is(err, ErrNotGrantable):
+		respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "not_grantable"})
 	case errors.Is(err, ErrNotFound):
 		respond.Error(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrInvalidRules), errors.Is(err, ErrReasonRequired):

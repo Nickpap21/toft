@@ -2232,6 +2232,25 @@ type CommitInfo struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+// ComposeKeyGrant defines model for ComposeKeyGrant.
+type ComposeKeyGrant struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// GrantedBy Empty once the user is deleted.
+	GrantedBy      string `json:"granted_by"`
+	GrantedByEmail string `json:"granted_by_email"`
+	GrantedByName  string `json:"granted_by_name"`
+	Id             string `json:"id"`
+	Key            string `json:"key"`
+	Reason         string `json:"reason"`
+
+	// Stale The key is no longer one an operator allows, so the grant allows nothing.
+	Stale bool `json:"stale"`
+
+	// Value Canonical JSON.
+	Value string `json:"value"`
+}
+
 // ComposeLimit defines model for ComposeLimit.
 type ComposeLimit struct {
 	CpuCores *float32 `json:"cpu_cores"`
@@ -3626,6 +3645,17 @@ type GitTreeEntry struct {
 
 // GitTreeEntryKind defines model for GitTreeEntry.Kind.
 type GitTreeEntryKind string
+
+// GrantComposeKeyInput defines model for GrantComposeKeyInput.
+type GrantComposeKeyInput struct {
+	// Field The finding's `field` (services.web.dns).
+	Field     string `json:"field"`
+	Reason    string `json:"reason"`
+	ServiceId string `json:"service_id"`
+
+	// Value The finding's `value`, as the operator saw it.
+	Value string `json:"value"`
+}
 
 // GrantExceptionInput defines model for GrantExceptionInput.
 type GrantExceptionInput struct {
@@ -6453,6 +6483,9 @@ type ServicePolicy struct {
 	Rules           []RuleInfo   `json:"rules"`
 	ServiceId       string       `json:"service_id"`
 
+	// Unreviewed What the compose allowlist hasn't reviewed in the service's compose file (for one from a repository, its last deploy's), each with the project's grant that allows it. Reported only, not enforced yet.
+	Unreviewed []UnreviewedFinding `json:"unreviewed"`
+
 	// ValuesDigest Names the values a grant would approve now. A grant sends it back, so it approves what the operator saw.
 	ValuesDigest string      `json:"values_digest"`
 	Violations   []Violation `json:"violations"`
@@ -6722,6 +6755,21 @@ type TriggerDeploymentInput struct {
 
 // TriggerDeploymentInputGitRefType What git_ref names. Required with git_ref.
 type TriggerDeploymentInputGitRefType string
+
+// UnreviewedFinding defines model for UnreviewedFinding.
+type UnreviewedFinding struct {
+	Field string           `json:"field"`
+	Grant *ComposeKeyGrant `json:"grant"`
+
+	// Key The allowlist's row (services.*.dns) when an operator can allow it for the project; absent otherwise.
+	Key     *string `json:"key,omitempty"`
+	Message string  `json:"message"`
+	Rule    string  `json:"rule"`
+	Service *string `json:"service,omitempty"`
+
+	// Value The value Docker runs, as canonical JSON, secrets redacted.
+	Value *string `json:"value,omitempty"`
+}
 
 // UpdateCapacityInput defines model for UpdateCapacityInput.
 type UpdateCapacityInput struct {
@@ -7868,6 +7916,15 @@ type ListProjectAPIKeysParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListComposeKeyGrantsParams defines parameters for ListComposeKeyGrants.
+type ListComposeKeyGrantsParams struct {
+	// Limit Items per page: 50 by default, 200 at most.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the previous page ended, from its `next`; the first page without it.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // GetProjectsProjectidDataParams defines parameters for GetProjectsProjectidData.
 type GetProjectsProjectidDataParams struct {
 	// Sizes false skips reading sizes (every bytes is -1): the names come back at once, for a dialog to show while the sized read runs.
@@ -8558,6 +8615,12 @@ type PostProjectsJSONRequestBody = CreateProjectInput
 
 // PutProjectsProjectidJSONRequestBody defines body for PutProjectsProjectid for application/json ContentType.
 type PutProjectsProjectidJSONRequestBody = UpdateProjectInput
+
+// GrantComposeKeyJSONRequestBody defines body for GrantComposeKey for application/json ContentType.
+type GrantComposeKeyJSONRequestBody = GrantComposeKeyInput
+
+// RevokeComposeKeyGrantJSONRequestBody defines body for RevokeComposeKeyGrant for application/json ContentType.
+type RevokeComposeKeyGrantJSONRequestBody = RevokeExceptionInput
 
 // CreateDocPageJSONRequestBody defines body for CreateDocPage for application/json ContentType.
 type CreateDocPageJSONRequestBody = CreateDocPageInput

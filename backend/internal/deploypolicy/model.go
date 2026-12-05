@@ -165,6 +165,15 @@ type LastCheck struct {
 	CommitSHA string
 	CheckedAt time.Time
 	Values    []PinnedValue
+	// Unreviewed are the compose allowlist's findings, without grants.
+	Unreviewed []UnreviewedFinding
+}
+
+func (c *LastCheck) unreviewed() []UnreviewedFinding {
+	if c == nil {
+		return nil
+	}
+	return c.Unreviewed
 }
 
 // DeployCheckView is a LastCheck as the API shows it, each violation with
@@ -446,6 +455,10 @@ type ServicePolicy struct {
 	// ValuesDigest names the values a grant would approve now; a grant
 	// sends it back, so it approves what the operator was shown.
 	ValuesDigest string `json:"values_digest"`
+	// Unreviewed are the compose allowlist's findings (for a compose file
+	// from a repository, its last deploy's), each with the project's grant
+	// that allows it, if one does. Report-only for now.
+	Unreviewed []UnreviewedFinding `json:"unreviewed"`
 }
 
 // ReportEntry is one service in the instance-wide violations report.

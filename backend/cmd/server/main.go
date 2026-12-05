@@ -889,6 +889,7 @@ func main() {
 	deployPolicySvc := deploypolicy.NewService(deployPolicyRepo, policyMode, logger.Named("deploypolicy")).
 		WithOperatorChecker(instanceSvc).
 		WithOwnershipChecker(serviceSvc).
+		WithProjectOwnership(projectSvc).
 		WithEnvProvider(envvarSvc).
 		WithAppNetworks(composespec.AppNetworkPolicy{Isolated: isolated, Legacy: legacyNetworkNames(cfg.TraefikNetwork)}).
 		WithHashKey(hashKey)

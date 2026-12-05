@@ -2720,7 +2720,7 @@ func (noExceptions) GetException(context.Context, string) (*deploypolicy.Excepti
 	return nil, deploypolicy.ErrNotFound
 }
 
-func (noExceptions) SaveLastCheck(context.Context, string, string, []deploypolicy.PinnedValue) error {
+func (noExceptions) SaveLastCheck(context.Context, string, string, []deploypolicy.PinnedValue, []deploypolicy.UnreviewedFinding) error {
 	return nil
 }
 

@@ -663,7 +663,29 @@ CREATE TABLE IF NOT EXISTS service_deploy_policy_checks (
     service_id UUID        PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
     commit_sha TEXT        NOT NULL DEFAULT '',
     checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    violations JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(violations) = 'array')
+    violations JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(violations) = 'array'),
+    -- The compose allowlist's findings an operator can allow for the
+    -- project (0091): {key, fingerprint, service, field, value, message}.
+    unreviewed JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(unreviewed) = 'array')
+);
+
+-- A project's allowance to use a compose key the allowlist hasn't reviewed
+-- at one value (0091), granted by an instance operator: key is the
+-- allowlist's row (services.*.dns), fingerprint the instance's HMAC over the
+-- key and the value as canonical JSON, value that value with secrets
+-- redacted. No CHECK names the keys: composespec's table does, and a grant
+-- whose key left it does nothing.
+CREATE TABLE IF NOT EXISTS compose_key_grants (
+    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id  UUID        NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    key         TEXT        NOT NULL CHECK (char_length(key) BETWEEN 1 AND 200),
+    fingerprint TEXT        NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+    value       TEXT        NOT NULL CHECK (char_length(value) <= 65536),
+    reason      TEXT        NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 1000),
+    granted_by  UUID        REFERENCES users(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- One per value of a key; its leading project_id serves every read.
+    CONSTRAINT compose_key_grants_project_key_value UNIQUE (project_id, key, fingerprint)
 );
 
 -- =============================================================================
