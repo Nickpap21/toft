@@ -17,8 +17,10 @@ const RuleUnreviewedValue Rule = "unreviewed_value"
 
 // unreviewedValues reads the loaded project (the raw text may still hold
 // ${…}), services of inactive profiles included. isolated is
-// TOFT_APP_NETWORKS=isolated. A value a named rule owns
-// is left to Check, which refuses it unless an exception allows it.
+// TOFT_APP_NETWORKS=isolated. A value a named rule owns is left to Check
+// (or CheckAppNetworks), which refuses it unless an exception allows it: it
+// is matched as the rule matches it, while an accepted value is matched
+// exactly, as Docker reads it (" None" is a network's name to Docker).
 func unreviewedValues(p *types.Project, isolated bool) []Violation {
 	var vs []Violation
 	add := func(service, field, val, accepted string) {
@@ -46,7 +48,7 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 			v := strings.ToLower(strings.TrimSpace(ns.val))
 			switch {
 			case v == "host", strings.HasPrefix(v, types.ContainerPrefix): // host_namespace, container_namespace
-			case v == "", v == "private", v == "shareable" && ns.field == "ipc", ofStack(strings.TrimSpace(ns.val)):
+			case ns.val == "", ns.val == "private", ns.val == "shareable" && ns.field == "ipc", ofStack(ns.val):
 			default:
 				accepted := "private or service:<a service of this stack>, or leave it unset"
 				if ns.field == "ipc" {
@@ -56,17 +58,19 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 			}
 		}
 
-		v := strings.ToLower(strings.TrimSpace(s.NetworkMode))
+		mode := s.NetworkMode
+		v := strings.ToLower(strings.TrimSpace(mode))
 		switch {
 		case v == "host", strings.HasPrefix(v, types.ContainerPrefix): // network_mode_host, container_namespace
 		case isBuilderNetwork(v), networkIDPattern.MatchString(v): // reserved_name
-		case v == "", v == "none", v == "bridge" && !isolated, ofStack(strings.TrimSpace(s.NetworkMode)):
+		case isolated && v != "" && v != "none" && !strings.HasPrefix(strings.TrimSpace(mode), types.ServicePrefix): // app_network
+		case mode == "", mode == "none", (mode == "bridge" || mode == "default") && !isolated, ofStack(mode):
 		default:
 			accepted := "none or service:<a service of this stack>, or leave it unset"
 			if !isolated {
-				accepted = "bridge, none or service:<a service of this stack>, or leave it unset"
+				accepted = "bridge, default, none or service:<a service of this stack>, or leave it unset"
 			}
-			add(name, f("network_mode"), s.NetworkMode, accepted)
+			add(name, f("network_mode"), mode, accepted)
 		}
 		if !reviewedRestart(s.Restart) {
 			add(name, f("restart"), s.Restart, `"no", always, on-failure, on-failure:<retries> or unless-stopped`)
@@ -95,9 +99,12 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 		}
 	}
 	for _, key := range sortedKeys(p.Networks) {
-		switch d := p.Networks[key].Driver; strings.ToLower(d) {
-		case "host", "macvlan", "ipvlan": // network_mode_host
-		case "", "bridge":
+		nw := p.Networks[key]
+		d := nw.Driver
+		switch l := strings.ToLower(d); {
+		case l == "host", l == "macvlan", l == "ipvlan": // network_mode_host
+		case isolated && !bool(nw.External) && l != "" && l != "bridge": // app_network
+		case d == "", d == "bridge":
 		default:
 			add("", "networks."+key+".driver", d, "bridge, or leave it unset")
 		}
@@ -105,14 +112,19 @@ func unreviewedValues(p *types.Project, isolated bool) []Violation {
 	return vs
 }
 
-// reviewedCache reports whether a build cache entry is a bare image
-// reference or, in buildx's CSV form, of type registry or inline. type=local
-// stays with its rule (external_ref).
+// reviewedCache reports whether a build cache entry is image references
+// (no "=": buildx reads each CSV field as one) or, in buildx's CSV form, of
+// type registry or inline. type=local stays with its rule (external_ref).
+// buildx reads a line break as a character of a field, where encoding/csv
+// would stop: an entry with one isn't reviewed.
 func reviewedCache(e string) bool {
 	if strings.Contains(strings.ToLower(e), "type=local") {
 		return true
 	}
-	if !strings.ContainsAny(e, "=,") {
+	if strings.ContainsAny(e, "\r\n") {
+		return false
+	}
+	if !strings.Contains(e, "=") {
 		return true
 	}
 	fields, err := csv.NewReader(strings.NewReader(e)).Read()

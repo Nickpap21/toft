@@ -42,27 +42,36 @@ func TestUnreviewedValues(t *testing.T) {
 		"network_mode bridge":  {web: "    network_mode: bridge\n", want: map[string]string{}},
 		"network_mode none":    {web: "    network_mode: none\n", isolated: true, want: map[string]string{}},
 		"network_mode service": {web: "    network_mode: service:db\n", isolated: true, want: map[string]string{}},
-		"network_mode bridge, isolated": {web: "    network_mode: bridge\n", isolated: true,
-			want: map[string]string{"services.web.network_mode": "bridge"}},
+		"network_mode default": {web: "    network_mode: default\n", want: map[string]string{}},
+		"network_mode spelled otherwise": {
+			web:  "    network_mode: None\n",
+			more: "    network_mode: \" service:web\"\n",
+			want: map[string]string{"services.web.network_mode": "None", "services.db.network_mode": " service:web"},
+		},
+		"namespaces spelled otherwise": {web: "    ipc: Private\n",
+			want: map[string]string{"services.web.ipc": "Private"}},
 		"network_mode a network's name": {web: "    network_mode: someones_net\n",
 			want: map[string]string{"services.web.network_mode": "someones_net"}},
 		"network driver bridge": {more: "networks:\n  a:\n    driver: bridge\n  b: {}\n", want: map[string]string{}},
+		"network driver Bridge": {more: "networks:\n  a:\n    driver: Bridge\n",
+			want: map[string]string{"networks.a.driver": "Bridge"}},
 		"network driver overlay": {more: "networks:\n  a:\n    driver: overlay\n",
 			want: map[string]string{"networks.a.driver": "overlay"}},
 		"build caches accepted": {
-			web: "    build:\n      context: .\n      cache_from: [\"type=registry,ref=r.example/app:cache\", r.example/app:latest]\n" +
+			web: "    build:\n      context: .\n      cache_from: [\"type=registry,ref=r.example/app:cache\", r.example/app:latest, \"r.example/a,r.example/b\"]\n" +
 				"      cache_to: [type=inline]\n",
 			want: map[string]string{},
 		},
 		"build caches outside the set": {
 			web: "    build:\n      context: .\n      cache_from: [\"ref=r.example/app\", \"type=registry,type=s3\", \"\\\"type=s3\\\"\"]\n" +
-				"      cache_to: [\"type=s3,bucket=b\", \"type=gha\"]\n",
+				"      cache_to: [\"type=s3,bucket=b\", \"type=gha\", \"type=inline\\n,type=gha\"]\n",
 			want: map[string]string{
 				"services.web.build.cache_from[0]": "ref=r.example/app",
 				"services.web.build.cache_from[1]": "type=registry,type=s3",
 				"services.web.build.cache_from[2]": "\"type=s3\"",
 				"services.web.build.cache_to[0]":   "type=s3,bucket=b",
 				"services.web.build.cache_to[1]":   "type=gha",
+				"services.web.build.cache_to[2]":   "type=inline\n,type=gha",
 			},
 		},
 		"restart, pull_policy and conditions accepted": {
@@ -105,9 +114,28 @@ func TestValuesLeftToRulesAreRefused(t *testing.T) {
 // widens it.
 func TestPullPolicyAndConditionPastTheSchema(t *testing.T) {
 	assert.False(t, reviewedPullPolicy("hourly"))
-	p := &types.Project{Services: types.Services{"web": {Name: "web", DependsOn: types.DependsOnConfig{
+	p := &types.Project{Services: types.Services{"web": {Name: "web", PullPolicy: "hourly", DependsOn: types.DependsOnConfig{
 		"db": {Condition: "service_whenever"}}}, "db": {Name: "db"}}}
-	assert.Equal(t, []Violation{{Rule: RuleUnreviewedValue, Service: "web", Field: "services.web.depends_on.db.condition",
-		Value: "service_whenever", Message: `Toft doesn't run "service_whenever" here. Use service_started, service_healthy or service_completed_successfully`}},
-		unreviewedValues(p, false))
+	var fields []string
+	for _, v := range unreviewedValues(p, false) {
+		fields = append(fields, v.Field+"="+v.Value)
+	}
+	assert.Equal(t, []string{"services.web.pull_policy=hourly", "services.web.depends_on.db.condition=service_whenever"}, fields)
+}
+
+// Under isolated networking, a value CheckAppNetworks refuses is its own.
+func TestIsolatedValuesLeftToAppNetworks(t *testing.T) {
+	for _, content := range []string{
+		"services:\n  web:\n    image: alpine\n    network_mode: bridge\n",
+		"services:\n  web:\n    image: alpine\n    network_mode: someones_net\n",
+		"services:\n  web:\n    image: alpine\nnetworks:\n  a:\n    driver: overlay\n",
+	} {
+		t.Run(content, func(t *testing.T) {
+			p, vs, err := Load(context.Background(), inlineSource(content))
+			require.NoError(t, err)
+			require.Empty(t, vs)
+			assert.Empty(t, unreviewedValues(p, true))
+			assert.NotEmpty(t, CheckAppNetworks(p, nil))
+		})
+	}
 }
