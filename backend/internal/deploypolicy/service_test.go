@@ -1017,3 +1017,27 @@ func TestCheckDeploy_ComposeMemory_FileServicesWithPanelLimit(t *testing.T) {
 	})
 	assert.Empty(t, d.Violations, "a has the panel limit, b the file's, gone is ignored")
 }
+
+// The compose allowlist's warnings quote a value as the stack was
+// interpolated: a secret variable in it is redacted there too, since every
+// member reads the deploy log (SEC-026).
+func TestSecretsAreRedactedFromAllowlistWarnings(t *testing.T) {
+	compose := "services:\n  web:\n    image: nginx\n    mem_limit: 64m\n    build:\n      context: .\n" +
+		"      cache_to: [\"type=s3,region=eu-west-1,bucket=b,access_key_id=AKID,secret_access_key=${SECRET_S3}\"]\n"
+	env := fakeEnv{"s1": {"SECRET_S3=supersecretvalue"}}
+	svc := deploypolicy.NewService(newFakeRepo(), deploypolicy.ModeEnforce, nil).WithEnvProvider(env)
+	ctx := context.Background()
+
+	d := svc.CheckDeploy(ctx, deploypolicy.DeployCheck{ServiceID: "s1", ServiceName: "web", SourceType: deploypolicy.SourceCompose,
+		ComposeContent: compose, EnvVars: env["s1"]})
+	require.NotEmpty(t, d.Warnings)
+	assert.NotContains(t, strings.Join(d.LogLines(), "\n"), "supersecretvalue")
+	assert.Contains(t, strings.Join(d.Warnings, "\n"), "[secret]")
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "docker-compose.yml"), []byte(compose), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET_S3=supersecretvalue\n"), 0o600))
+	d = svc.CheckComposeRepo(ctx, deploypolicy.RepoCheck{ServiceID: "s1", ServiceName: "web", RepoDir: root, ComposeFilePath: "docker-compose.yml", EnvVars: env["s1"]})
+	require.NotEmpty(t, d.Warnings)
+	assert.NotContains(t, strings.Join(d.LogLines(), "\n"), "supersecretvalue")
+}

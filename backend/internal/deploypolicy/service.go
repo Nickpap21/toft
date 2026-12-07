@@ -244,6 +244,7 @@ func (s *Service) evaluate(ctx context.Context, sub subject) evaluation {
 		ev.warnings = append(ev.warnings, ws...)
 	}
 	ev.violations = finish(ev.violations, sub.secrets, sub.image, s.hashKey)
+	ev.warnings = redactWarnings(ev.warnings, sub.secrets)
 	return ev
 }
 
@@ -511,7 +512,9 @@ func (s *Service) CheckComposeRepo(ctx context.Context, in RepoCheck) Decision {
 		ev.violations = append(ev.violations, vs...)
 		ev.warnings = append(ev.warnings, ws...)
 	}
-	ev.violations = finish(ev.violations, s.deploySecrets(ctx, in.ServiceID, values), "", s.hashKey)
+	secrets := s.deploySecrets(ctx, in.ServiceID, values)
+	ev.violations = finish(ev.violations, secrets, "", s.hashKey)
+	ev.warnings = redactWarnings(ev.warnings, secrets)
 	s.saveCheck(ctx, in, ev.violations)
 	exc := s.exceptionFor(ctx, in.ServiceID)
 	s.repin(ctx, in.ServiceID, exc, ev.violations)
@@ -1022,6 +1025,24 @@ func redactSecrets(vs []Violation, secrets []string) []Violation {
 // escape it, without the surrounding quotes. A secret with a quote, a
 // backslash, a control character or a non-ASCII character differs in those
 // escaped forms, which compose-go errors and checker messages use.
+// redactWarnings is redactSecrets for a decision's warnings, which go to
+// the deploy log that every member reads: the compose allowlist's quote a
+// value as the stack was interpolated, secrets included (SEC-026).
+func redactWarnings(ws []string, secrets []string) []string {
+	needles := secretForms(secrets)
+	if len(ws) == 0 || len(needles) == 0 {
+		return ws
+	}
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		for _, n := range needles {
+			w = strings.ReplaceAll(w, n, "\x00")
+		}
+		out[i] = strings.ReplaceAll(w, "\x00", redactedSecret)
+	}
+	return out
+}
+
 func secretForms(secrets []string) []string {
 	set := map[string]bool{}
 	for _, sec := range secrets {
