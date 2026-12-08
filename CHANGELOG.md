@@ -6,11 +6,104 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
-## Unreleased
+## 1.3.0 (2026-12-08)
 
-A domain can redirect to another domain of the same service: `www` to the
-bare name, or the other way round. One migration (0090). Nothing to do when
-upgrading.
+A domain can redirect to another domain of the same service (`www` to the
+bare name, or the other way round). Toft reports every Compose key and
+value it hasn't reviewed, and **Check now** checks a stack from a
+repository without deploying it. Every server builds and deploys with the
+Docker Compose and buildx Toft pins. Nothing is refused in 1.3.0 that
+1.2.8 accepted, beyond what the notes below say. Four migrations (0090 to
+0093). A failed upgrade starts 1.2.8 again without restoring the database.
+Upgrade from 1.2.8.
+
+### Before upgrading
+
+- **Every server needs to reach `github.com` and
+  `release-assets.githubusercontent.com`** over HTTPS: Toft downloads the
+  Compose and buildx it pins there, on the server, once after this
+  upgrade and again after any upgrade that moves either version. A server
+  that can't is refused builds and Compose deploys, with the reason,
+  until it can; what runs keeps running. The panel's own server needs
+  nothing: its image carries both.
+- **A server whose Docker is the Ubuntu snap isn't verified.** The snap's
+  confined CLI may not read `/root/.docker/cli-plugins`, where Toft puts
+  the two; if it doesn't, builds and Compose deploys there are refused
+  with "docker compose on this server answers …". Toft's provisioner
+  installs Docker from get.docker.com, so this is only a server that had
+  the snap before Toft.
+- **An agent older than the panel refuses to deploy a service with a
+  redirect** until it has upgraded, which it does on its own when it
+  reconnects after the panel's upgrade. Compose deploys keep running on
+  an older agent, with the pinned Compose; the agent's own check that it
+  deploys with it comes with the new agent.
+- **The refusals for reserved names and networks are unchanged**: a
+  `container_name` starting with `paas-`, `toft` or `buildx_buildkit_`,
+  the builders' networks (`toft-build`, `toft-build-untrusted`), a
+  network given by its ID, and a bridge named `toft-…` (`reserved_name`,
+  1.2.4). A stack from a repository is read only when it deploys or is
+  checked, so one not deployed since before 1.2.4 can meet them for the
+  first time at its next deploy, or as "refused" when you press Check now.
+- **"Not checked since the upgrade"** is what a stack whose Compose file
+  comes from a repository shows until 1.3.0 has checked it: Toft reads
+  that file only when it deploys or checks it, so it can't say yet
+  whether the next release would refuse it. To clear it, press **Check
+  now** on the service's Deploy policy card, or on its row in Needs you or
+  the instance's report: Toft fetches the branch's head as a deploy
+  would, checks it on the panel and records the result, without building,
+  deploying or running anything on the server. A deploy clears it too. A
+  Compose file stored in Toft shows it only briefly: the panel checks
+  those when it starts. A later release whose allowlist changes shows the
+  same state again, cleared the same way.
+- **On an instance in warn mode** (`TOFT_DEPLOY_POLICY=warn`), the
+  allowlist's findings are logged and never refused, in this release or
+  the next.
+
+### The Compose allowlist, report-only
+
+Every key a Compose stack sets, at every depth, and the values of a few
+keys, are checked against the keys Toft has reviewed. In 1.3.0 a key or
+value outside them is a warning in the deploy log and nothing more. **The
+next release refuses them**, unless an instance operator has allowed the
+key, at its value, for the project. The Deploys guide lists the keys that
+need an operator and the values Toft accepts.
+
+- **The service's Deploy policy card** lists "Compose keys outside the
+  defaults": each one with its value, and the allowance that covers it or
+  **Allow** for an instance operator.
+- **Allow** grants a project one key at one value, for every service of
+  the project, previews included; with the operator's password and a
+  reason, recorded in the audit log. A different value needs its own.
+  Some keys can never be allowed (`credential_spec`, `oom_kill_disable`
+  and Compose v1 leftovers), and a value outside the reviewed ones has no
+  allowance: it is reviewed and added to Toft.
+- **Check now** on a stack from a repository runs the deploy policy's
+  check on the branch's head and records it, followed in the card to its
+  end. Owners and developers, and instance operators; never an agent or a
+  project key.
+- **Needs you** lists the stacks the next release would refuse, and those
+  not checked since the upgrade: every workspace's for an instance
+  operator, a workspace's own for its owners and developers.
+- **Instance → Deploy policy** has the instance-wide report and the
+  allowances per project.
+- **The API:** `POST /services/{serviceID}/deploy-policy/check` (202, then
+  `compose_check` in `GET /services/{serviceID}/deploy-policy`; 409
+  `check_running` or `not_repository_stack`);
+  `GET`/`POST /projects/{projectID}/compose-key-grants` and
+  `DELETE /projects/{projectID}/compose-key-grants/{grantID}` (an
+  operator's session and recent password to change); the Needs you item
+  `compose_unreviewed`.
+
+### Compose and buildx pinned on every server
+
+A server reached over SSH or by its agent builds and deploys with the
+Docker Compose (5.8.1) and buildx (0.39.1) Toft pins, as the panel's own
+server does. Toft installs them in `/root/.docker/cli-plugins`, checked
+against their published sha256, when it provisions a server and before a
+build or a Compose deploy on a server that doesn't have them yet. The
+packages Docker installed stay; Toft's own commands find its copies first.
+
+### Domain redirects
 
 - **Redirects.** Add domain offers a name's `www` pair and which of the two
   redirects; **Redirect to…** and **Serve the app** in a domain's menu change
@@ -28,8 +121,6 @@ upgrading.
   one that redirects.
 - **Fixed:** a domain created through the API without `tls_enabled` was
   stored with it off; it is on unless the request says otherwise.
-- A server whose agent is older than the panel refuses to deploy a service
-  with a redirect until the agent has upgraded, which it does on its own.
 
 ## 1.2.8 (2026-12-01)
 

@@ -318,5 +318,69 @@ grant the service an exception, with their password and a reason. The
 exception is pinned to the values it approved: change one of them and the
 deploy is refused until an operator grants it again.
 
+### Compose keys
+
+Toft checks every key a Compose stack sets, at every depth, against the keys
+it has reviewed. In 1.3 a key or value outside them is a warning in the
+deploy log, and the service's Deploy policy card lists it under "Compose keys
+outside the defaults"; from the next release it is refused. On an instance in
+warn mode (`TOFT_DEPLOY_POLICY=warn`) it is logged and never refused.
+
+Every key Compose accepts is reviewed and open, under the rules above, except
+these.
+
+**An instance operator allows them for a project, at one value** (**Allow** on
+the card, with their password and a reason; a different value needs its own):
+
+- top level: `models`;
+- a service: `ports`, `models`, `dns`, `dns_opt`, `dns_search`,
+  `extra_hosts`, `domainname`, `mac_address`, `links`, `external_links`,
+  `oom_score_adj`, `storage_opt`, `blkio_config`, `cpu_rt_period`,
+  `cpu_rt_runtime`, `pull_refresh_after`, `attach`, `develop`;
+- a service's `build`: `provenance`, `sbom`;
+- a service's `volumes` (long form): `bind.propagation`, `bind.selinux`,
+  `bind.recursive`;
+- a service's `networks.<name>`: `ipv4_address`, `ipv6_address`,
+  `link_local_ips`, `mac_address`, `driver_opts`, `interface_name`,
+  `gw_priority`;
+- a service's `deploy`: `placement`, `update_config`, `rollback_config`,
+  `endpoint_mode`, `mode`, `resources.reservations.generic_resources`;
+- a network: `driver_opts`, `ipam`, `attachable`, `enable_ipv4`,
+  `enable_ipv6`;
+- a secret: `driver`, `driver_opts`, `template_driver`; a config:
+  `template_driver`.
+
+**Never allowed:** a service's `credential_spec` and `oom_kill_disable`; a
+secret's `content`; a config's `driver` and `driver_opts`; a service's
+`deploy.resources.limits.devices`, `deploy.resources.limits.generic_resources`
+and `deploy.resources.reservations.pids`; `image` and `per_replica` in
+`post_start` and `pre_stop`; and the Compose v1 leftovers `dockerfile`,
+`log_driver`, `log_opt`, `net` and `volume_driver` on a service.
+
+**Values.** These keys take only the values below; another value has no
+allowance (it is reviewed and added to Toft):
+
+| Key | Accepted |
+| --- | --- |
+| `pid`, `uts`, `userns_mode`, `cgroup` | unset, `private`, `service:<a service of this stack>` |
+| `ipc` | the same, and `shareable` |
+| `network_mode` | unset, `none`, `service:<a service of this stack>`; also `bridge` and `default` when the instance doesn't isolate apps' networks |
+| a network's `driver` | unset, `bridge` |
+| `build.cache_from`, `build.cache_to` | an image reference, `type=registry`, `type=inline` |
+| `restart` | `"no"`, `always`, `on-failure`, `on-failure:<retries>`, `unless-stopped` |
+| `pull_policy` | `always`, `never`, `missing`, `build`, `refresh`, `daily`, `weekly`, `every_<duration>` |
+| `depends_on.<service>.condition` | `service_started`, `service_healthy`, `service_completed_successfully` |
+
+`host` and `container:` in these keys, and a builder's network, stay under
+the rules above.
+
+A stack whose Compose file comes from a repository is read only when it
+deploys. Until 1.3 has read it, it shows "not checked since the upgrade":
+**Check now** on its card (or its row in Needs you) fetches the branch's head
+as a deploy would and checks it, without building or deploying anything. A
+deploy clears it too. Needs you lists the stacks the next release would refuse
+and those not checked yet; **Instance → Deploy policy** has the instance's
+report and the allowances per project.
+
 How containers are isolated at runtime, including Sandboxed (gVisor), is in
 the [isolation reference](/toft/reference/isolation/).
