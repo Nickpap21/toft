@@ -91,18 +91,25 @@ WHERE e.service_id = sqlc.arg(service_id)
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(e.allowed_values) AS x(v) WHERE x.v->>'fingerprint' = ANY(sqlc.arg(old_fps)::text[]));
 
 -- name: GetPolicyCheck :one
--- The last deploy-time check of a service's compose file from a repository.
-SELECT commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks WHERE service_id = $1;
+-- The last check of a service's compose file from a repository: a deploy's,
+-- or Check now's.
+SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
+WHERE c.service_id = $1;
 
 -- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed)
-VALUES ($1, $2, NOW(), $3, $4)
+-- checked_by is NULL for a deploy's check.
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by)
+VALUES ($1, $2, NOW(), $3, $4, CASE WHEN sqlc.narg(checked_by)::uuid IS NULL THEN 'deploy' ELSE 'check' END, sqlc.narg(checked_by)::uuid)
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
-    unreviewed = EXCLUDED.unreviewed;
+    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by;
 
 -- name: ListPolicyChecks :many
-SELECT service_id::text AS service_id, commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks;
+SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by;
 
 -- name: ListServiceComposeKeyGrants :many
 -- The grants of the project a service belongs to (a preview's copy is in

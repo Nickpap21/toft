@@ -700,6 +700,20 @@ func TestGrantKeyValues(t *testing.T) {
 		"services.api.pull_refresh_after": `services.*.pull_refresh_after="1h"`,
 		"networks.a.enable_ipv4":          "networks.*.enable_ipv4=false",
 	}, grants(t, repoSrc(root)), "dns merged with the base's, as Docker runs it; a zero oom_score_adj runs nothing; false isn't zero")
+
+	// A value that holds ${...} has no grant, as a build field's: a key
+	// pinned by its YAML is read before interpolation, and $${X} loads as
+	// ${X}.
+	src := inlineSource("services:\n  web:\n    image: alpine\n    pull_refresh_after: \"${EVERY}\"\n    dns: [\"$${X}\"]\n")
+	src.Env = map[string]string{"EVERY": "1h"}
+	assert.Empty(t, grants(t, src))
+	messages := map[string]string{}
+	for _, v := range Unreviewed(ctx, src) {
+		messages[v.Field] = v.Message
+	}
+	for _, f := range []string{"services.web.pull_refresh_after", "services.web.dns"} {
+		assert.Contains(t, messages[f], "an operator can't allow a value that holds ${...}", f)
+	}
 }
 
 // noLoadedField is every grant row the loaded walk can't see.

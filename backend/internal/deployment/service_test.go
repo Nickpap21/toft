@@ -851,6 +851,10 @@ func (f *fakePolicy) CheckDeploy(_ context.Context, in deploypolicy.DeployCheck)
 	return f.deploy
 }
 
+func (f *fakePolicy) StartComposeCheck(string) (deploypolicy.ComposeCheckRun, func(error), error) {
+	return deploypolicy.ComposeCheckRun{}, func(error) {}, nil
+}
+
 func (f *fakePolicy) CheckComposeRepo(_ context.Context, in deploypolicy.RepoCheck) deploypolicy.Decision {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -2720,7 +2724,7 @@ func (noExceptions) GetException(context.Context, string) (*deploypolicy.Excepti
 	return nil, deploypolicy.ErrNotFound
 }
 
-func (noExceptions) SaveLastCheck(context.Context, string, string, []deploypolicy.PinnedValue, []deploypolicy.UnreviewedFinding) error {
+func (noExceptions) SaveLastCheck(context.Context, string, string, string, []deploypolicy.PinnedValue, []deploypolicy.UnreviewedFinding) error {
 	return nil
 }
 

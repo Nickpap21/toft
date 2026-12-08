@@ -164,7 +164,12 @@ func (e *Exception) state(v Violation) string {
 type LastCheck struct {
 	CommitSHA string
 	CheckedAt time.Time
-	Values    []PinnedValue
+	// Source is CheckSourceDeploy or CheckSourceCheck (Check now, by
+	// CheckedBy: "" once that user is deleted).
+	Source        string
+	CheckedBy     string
+	CheckedByName string
+	Values        []PinnedValue
 	// Unreviewed are the compose allowlist's findings, without grants.
 	Unreviewed []UnreviewedFinding
 }
@@ -179,10 +184,19 @@ func (c *LastCheck) unreviewed() []UnreviewedFinding {
 // DeployCheckView is a LastCheck as the API shows it, each violation with
 // its state under the service's exception.
 type DeployCheckView struct {
-	CommitSHA  string      `json:"commit_sha"`
-	CheckedAt  time.Time   `json:"checked_at"`
-	Violations []Violation `json:"violations"`
+	CommitSHA     string      `json:"commit_sha"`
+	CheckedAt     time.Time   `json:"checked_at"`
+	Violations    []Violation `json:"violations"`
+	Source        string      `json:"source"`
+	CheckedBy     *string     `json:"checked_by"`
+	CheckedByName string      `json:"checked_by_name"`
 }
+
+// Where a last check came from.
+const (
+	CheckSourceDeploy = "deploy"
+	CheckSourceCheck  = "check"
+)
 
 func (c *LastCheck) view(exc *Exception) *DeployCheckView {
 	if c == nil {
@@ -194,7 +208,11 @@ func (c *LastCheck) view(exc *Exception) *DeployCheckView {
 		v.State = exc.state(v)
 		vs = append(vs, v)
 	}
-	return &DeployCheckView{CommitSHA: c.CommitSHA, CheckedAt: c.CheckedAt, Violations: vs}
+	view := &DeployCheckView{CommitSHA: c.CommitSHA, CheckedAt: c.CheckedAt, Violations: vs, Source: c.Source, CheckedByName: c.CheckedByName}
+	if c.CheckedBy != "" {
+		view.CheckedBy = &c.CheckedBy
+	}
+	return view
 }
 
 // allowed returns the grantable rules of e as a set. Non-grantable rules are
@@ -311,6 +329,9 @@ type Decision struct {
 	// ComposeDeployLimits are those services that declare
 	// deploy.resources.limits in the file; the limits override mirrors it.
 	ComposeDeployLimits map[string]bool
+	// SaveErr is why CheckComposeRepo couldn't record the check (logged; a
+	// deploy goes on, Check now reports it).
+	SaveErr error
 }
 
 // Err returns a *composespec.ViolationsError when the decision blocks.
@@ -413,6 +434,8 @@ type RepoCheck struct {
 	Local bool
 	// Memory is the memory_limit input (D-41); nil = not checked.
 	Memory *resources.MemoryCheck
+	// CheckedBy is who ran Check now; "" for a deploy.
+	CheckedBy string
 }
 
 // VolumeSpec is a single-container volume.
@@ -459,6 +482,8 @@ type ServicePolicy struct {
 	// from a repository, its last deploy's), each with the project's grant
 	// that allows it, if one does. Report-only for now.
 	Unreviewed []UnreviewedFinding `json:"unreviewed"`
+	// ComposeCheck is Check now while it runs or when it failed.
+	ComposeCheck *ComposeCheckRun `json:"compose_check"`
 }
 
 // ReportEntry is one service in the instance-wide violations report.

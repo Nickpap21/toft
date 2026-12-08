@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Nickpap21/toft/backend/internal/composespec"
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	serverPkg "github.com/Nickpap21/toft/backend/internal/server"
 	serviceManager "github.com/Nickpap21/toft/backend/internal/service"
 	"github.com/Nickpap21/toft/backend/pkg/actor"
@@ -85,6 +86,11 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 		rate.Every(2*time.Minute), 15,
 		func(c *gin.Context) string { return "deploy:" + c.Param("serviceID") },
 	)
+	// Check now has its own, so checks don't spend the service's deploys.
+	checkRL := middleware.KeyedRateLimiter(
+		rate.Every(2*time.Minute), 15,
+		func(c *gin.Context) string { return "check:" + c.Param("serviceID") },
+	)
 
 	services := rg.Group("/services/:serviceID")
 	{
@@ -94,6 +100,7 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 		services.GET("/deployments/:deploymentID/logs", h.logs)
 		services.GET("/deployments/:deploymentID/logs/stream", h.logsStream)
 		services.POST("/deployments/:deploymentID/rollback", deployRL, h.rollback)
+		services.POST("/deploy-policy/check", checkRL, h.checkCompose)
 	}
 }
 
@@ -337,6 +344,18 @@ func (h *Handler) rollback(c *gin.Context) {
 	respond.JSON(c, http.StatusAccepted, d)
 }
 
+// checkCompose is Check now: 202 with the run, which the service's deploy
+// policy shows until it is recorded.
+func (h *Handler) checkCompose(c *gin.Context) {
+	run, err := h.service.CheckCompose(c.Request.Context(), callerOf(c), c.Param("serviceID"))
+	if err != nil {
+		p := h.problem(err)
+		respond.ErrorData(c, p.status, p.msg, p.data)
+		return
+	}
+	respond.JSON(c, http.StatusAccepted, run)
+}
+
 // writeTriggerError maps Trigger's refusals: the deploy policy (422 with
 // the violations), the control-plane stopgap (403), an unknown deployment
 // (404), a compose rollback, the panel host under Control plane only or a
@@ -365,6 +384,10 @@ func (h *Handler) problem(err error) *answer {
 		return &answer{refusalStatus(r.kind), r.msg, nil}
 	case errors.Is(err, ErrPreviewService):
 		return &answer{http.StatusConflict, err.Error(), gin.H{"code": "preview_service"}}
+	case errors.Is(err, deploypolicy.ErrCheckRunning):
+		return &answer{http.StatusConflict, err.Error(), gin.H{"code": "check_running"}}
+	case errors.Is(err, ErrNotRepositoryStack):
+		return &answer{http.StatusConflict, err.Error(), gin.H{"code": "not_repository_stack"}}
 	case errors.As(err, &capErr):
 		return &answer{http.StatusConflict, capErr.Error(), capErr}
 	case errors.As(err, &pv):

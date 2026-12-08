@@ -284,7 +284,7 @@ type storedFinding struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-func toLastCheck(commitSHA string, checkedAt pgtype.Timestamptz, raw, rawUnreviewed []byte) (*LastCheck, error) {
+func toLastCheck(commitSHA string, checkedAt pgtype.Timestamptz, raw, rawUnreviewed []byte, source, checkedBy, checkedByName string) (*LastCheck, error) {
 	values, err := decodeValues(raw)
 	if err != nil {
 		return nil, fmt.Errorf("read the deploy check: %w", err)
@@ -301,7 +301,8 @@ func toLastCheck(commitSHA string, checkedAt pgtype.Timestamptz, raw, rawUnrevie
 		f.UnreviewedFinding.Fingerprint, f.Grant = f.Fingerprint, nil
 		unreviewed = append(unreviewed, f.UnreviewedFinding)
 	}
-	return &LastCheck{CommitSHA: commitSHA, CheckedAt: checkedAt.Time, Values: values, Unreviewed: unreviewed}, nil
+	return &LastCheck{CommitSHA: commitSHA, CheckedAt: checkedAt.Time, Source: source, CheckedBy: checkedBy, CheckedByName: checkedByName,
+		Values: values, Unreviewed: unreviewed}, nil
 }
 
 func (r *postgresRepository) GetLastCheck(ctx context.Context, serviceID string) (*LastCheck, error) {
@@ -315,7 +316,7 @@ func (r *postgresRepository) GetLastCheck(ctx context.Context, serviceID string)
 	if err != nil {
 		return nil, fmt.Errorf("get deploy check: %w", err)
 	}
-	return toLastCheck(row.CommitSha, row.CheckedAt, row.Violations, row.Unreviewed)
+	return toLastCheck(row.CommitSha, row.CheckedAt, row.Violations, row.Unreviewed, row.Source, row.CheckedBy, row.CheckedByName)
 }
 
 func (r *postgresRepository) ListLastChecks(ctx context.Context) (map[string]*LastCheck, error) {
@@ -325,7 +326,7 @@ func (r *postgresRepository) ListLastChecks(ctx context.Context) (map[string]*La
 	}
 	out := make(map[string]*LastCheck, len(rows))
 	for _, row := range rows {
-		c, err := toLastCheck(row.CommitSha, row.CheckedAt, row.Violations, row.Unreviewed)
+		c, err := toLastCheck(row.CommitSha, row.CheckedAt, row.Violations, row.Unreviewed, row.Source, row.CheckedBy, row.CheckedByName)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +342,7 @@ func (r *postgresRepository) RepinValues(ctx context.Context, serviceID string, 
 	return nil
 }
 
-func (r *postgresRepository) SaveLastCheck(ctx context.Context, serviceID, commitSHA string, values []PinnedValue, unreviewed []UnreviewedFinding) error {
+func (r *postgresRepository) SaveLastCheck(ctx context.Context, serviceID, commitSHA, checkedBy string, values []PinnedValue, unreviewed []UnreviewedFinding) error {
 	if values == nil {
 		values = []PinnedValue{}
 	}
@@ -359,7 +360,7 @@ func (r *postgresRepository) SaveLastCheck(ctx context.Context, serviceID, commi
 		return fmt.Errorf("encode the deploy check's allowlist findings: %w", err)
 	}
 	if err := sqlcdb.New(r.db).UpsertPolicyCheck(ctx, sqlcdb.UpsertPolicyCheckParams{
-		ServiceID: pgUUID(serviceID), CommitSha: commitSHA, Violations: raw, Unreviewed: rawUnreviewed,
+		ServiceID: pgUUID(serviceID), CommitSha: commitSHA, Violations: raw, Unreviewed: rawUnreviewed, CheckedBy: pgUUID(checkedBy),
 	}); err != nil {
 		return fmt.Errorf("save deploy check: %w", err)
 	}

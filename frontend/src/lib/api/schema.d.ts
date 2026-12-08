@@ -4379,6 +4379,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/services/{serviceID}/deploy-policy/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a compose file from a repository now, without deploying
+         * @description Owners and developers of the service's workspace, and instance operators; never an agent. Fetches the repository as a deploy would (the service's branch at its head, with its credentials), checks the compose file on the panel and records the result as the service's last check, marked as a check and by whom; nothing is built, deployed or started, and nothing runs on the service's server. The check runs in the background: 202, then GET the service's deploy policy (compose_check while it runs, when it failed or when the policy refused the file, last_deploy_check when it is done). 409 check_running (one check per service at a time), not_repository_stack (the service's compose file isn't from a repository).
+         */
+        post: operations["checkServiceComposeNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/services/{serviceID}/deployments": {
         parameters: {
             query?: never;
@@ -9771,9 +9793,17 @@ export interface components {
             image?: string;
             message: string;
         };
-        /** @description What the last deploy found in a compose file from a repository, which only a deploy reads - its violations of grantable rules, each with its state. */
+        /** @description What the last deploy or check found in a compose file from a repository, which only those read - its violations of grantable rules, each with its state. */
         DeployCheck: {
             commit_sha: string;
+            /**
+             * @description deploy, or check (Check now).
+             * @enum {string}
+             */
+            source: "deploy" | "check";
+            /** @description Who ran the check; null for a deploy's, or when that account was deleted. */
+            checked_by: string | null;
+            checked_by_name: string;
             /** Format: date-time */
             checked_at: string;
             violations: components["schemas"]["Violation"][];
@@ -9799,6 +9829,17 @@ export interface components {
             why: string;
             fix: string;
         };
+        /** @description A check of a compose file from a repository (Check now) that is running, that failed, or that the deploy policy refused as it would refuse a deploy. Kept by the panel process until the next check; a restart forgets it. */
+        ComposeCheckRun: {
+            /** @enum {string} */
+            state: "checking" | "failed" | "refused";
+            /** Format: date-time */
+            started_at: string;
+            /** @description Why the check couldn't run (the repository couldn't be fetched), or the policy's refusal; empty while it runs. */
+            error: string;
+            /** @description The violations that refuse the file when state is refused (the last check keeps only those an operator could grant); empty otherwise. */
+            violations: components["schemas"]["Violation"][];
+        };
         ServicePolicy: {
             service_id: string;
             mode: string;
@@ -9811,7 +9852,9 @@ export interface components {
             can_manage_exceptions: boolean;
             control_plane_restricted: boolean;
             compose_services: string[];
-            /** @description Null unless the compose file comes from a repository and the service has deployed since v0.25.0. */
+            /** @description A check of the compose file from a repository that is running or that failed (Check now); null otherwise. */
+            compose_check: components["schemas"]["ComposeCheckRun"] | null;
+            /** @description Null unless the compose file comes from a repository and the service has deployed since v0.25.0, or been checked. */
             last_deploy_check: components["schemas"]["DeployCheck"] | null;
             /** @description Names the values a grant would approve now. A grant sends it back, so it approves what the operator saw. */
             values_digest: string;
@@ -19721,6 +19764,34 @@ export interface operations {
             };
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkServiceComposeNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ComposeCheckRun"];
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

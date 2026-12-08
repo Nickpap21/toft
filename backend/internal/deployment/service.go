@@ -360,6 +360,8 @@ type ComposeNetworks struct {
 type PolicyChecker interface {
 	CheckDeploy(ctx context.Context, in deploypolicy.DeployCheck) deploypolicy.Decision
 	CheckComposeRepo(ctx context.Context, in deploypolicy.RepoCheck) deploypolicy.Decision
+	// StartComposeCheck marks Check now running for a service (CheckCompose).
+	StartComposeCheck(serviceID string) (deploypolicy.ComposeCheckRun, func(error), error)
 	// AllowsControlPlane reports whether an operator granted the service the
 	// control_plane exception, which lifts the stopgap for it.
 	AllowsControlPlane(ctx context.Context, serviceID string) bool

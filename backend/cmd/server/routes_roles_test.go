@@ -761,8 +761,11 @@ func (ownedServices) IsPreviewCopy(context.Context, string) (bool, error) { retu
 func (ownedServices) Isolation(context.Context, string) (string, string, error) {
 	return "", service.IsolationSandboxedStrict, nil
 }
+
+// A compose stack from a repository, so Check now gets past "not a
+// repository stack" to the deploy policy, which isn't wired (500).
 func (ownedServiceOps) Get(_ context.Context, id string) (*service.Service, error) {
-	return &service.Service{ID: id}, nil
+	return &service.Service{ID: id, SourceType: service.SourceTypeDockerCompose, ComposeRepoURL: "https://git.invalid/probe.git"}, nil
 }
 func (ownedServiceOps) CheckDependencies(context.Context, *service.Service) error { return nil }
 func (ownedServiceOps) CheckOwnership(context.Context, string, string) (bool, error) {
@@ -1158,6 +1161,7 @@ var routeAccess = map[string]access{
 	"POST /api/v1/servers/{serverID}/provision":                             {role: "developer"},
 	"POST /api/v1/services/{serviceID}/admin-password":                      {role: "developer", session: true, password: true},
 	"POST /api/v1/services/{serviceID}/deploy-policy/exception":             {role: "operator", session: true, password: true},
+	"POST /api/v1/services/{serviceID}/deploy-policy/check":                 {role: "developer"},
 	"POST /api/v1/projects/{projectID}/compose-key-grants":                  {role: "operator", session: true, password: true},
 	"POST /api/v1/services/{serviceID}/deployments":                         {role: "operator", serviceKey: true},
 	"POST /api/v1/services/{serviceID}/deployments/{deploymentID}/issue":    {role: "developer"},

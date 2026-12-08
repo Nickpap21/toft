@@ -8852,6 +8852,37 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+  /api/v1/services/{serviceID}/deploy-policy/check:
+    parameters:
+      - name: serviceID
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [Deploy policy]
+      operationId: checkServiceComposeNow
+      summary: Check a compose file from a repository now, without deploying
+      description: "Owners and developers of the service's workspace, and instance operators; never an agent. Fetches the repository as a deploy would (the service's branch at its head, with its credentials), checks the compose file on the panel and records the result as the service's last check, marked as a check and by whom; nothing is built, deployed or started, and nothing runs on the service's server. The check runs in the background: 202, then GET the service's deploy policy (compose_check while it runs, when it failed or when the policy refused the file, last_deploy_check when it is done). 409 check_running (one check per service at a time), not_repository_stack (the service's compose file isn't from a repository)."
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ComposeCheckRun'
+                required: [data]
+                type: object
+          description: Started.
+        "403":
+          $ref: '#/components/responses/Problem'
+        "404":
+          $ref: '#/components/responses/Problem'
+        "409":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /api/v1/services/{serviceID}/deployments:
     parameters:
       - name: serviceID
@@ -18752,10 +18783,20 @@ components:
           type: string
     DeployCheck:
       type: object
-      required: [commit_sha, checked_at, violations]
-      description: What the last deploy found in a compose file from a repository, which only a deploy reads - its violations of grantable rules, each with its state.
+      required: [commit_sha, checked_at, violations, source, checked_by, checked_by_name]
+      description: What the last deploy or check found in a compose file from a repository, which only those read - its violations of grantable rules, each with its state.
       properties:
         commit_sha:
+          type: string
+        source:
+          description: deploy, or check (Check now).
+          enum: [deploy, check]
+          type: string
+        checked_by:
+          description: Who ran the check; null for a deploy's, or when that account was deleted.
+          nullable: true
+          type: string
+        checked_by_name:
           type: string
         checked_at:
           format: date-time
@@ -18808,9 +18849,28 @@ components:
           type: string
         fix:
           type: string
+    ComposeCheckRun:
+      type: object
+      required: [state, started_at, error, violations]
+      description: A check of a compose file from a repository (Check now) that is running, that failed, or that the deploy policy refused as it would refuse a deploy. Kept by the panel process until the next check; a restart forgets it.
+      properties:
+        state:
+          enum: [checking, failed, refused]
+          type: string
+        started_at:
+          format: date-time
+          type: string
+        error:
+          description: Why the check couldn't run (the repository couldn't be fetched), or the policy's refusal; empty while it runs.
+          type: string
+        violations:
+          description: The violations that refuse the file when state is refused (the last check keeps only those an operator could grant); empty otherwise.
+          items:
+            $ref: '#/components/schemas/Violation'
+          type: array
     ServicePolicy:
       type: object
-      required: [service_id, mode, violations, allowed, exception, compose_checked_at_deploy, invalid_env_keys, rules, can_manage_exceptions, control_plane_restricted, compose_services, last_deploy_check, values_digest, unreviewed]
+      required: [service_id, mode, violations, allowed, exception, compose_checked_at_deploy, invalid_env_keys, rules, can_manage_exceptions, control_plane_restricted, compose_services, last_deploy_check, values_digest, unreviewed, compose_check]
       properties:
         service_id:
           type: string
@@ -18846,8 +18906,13 @@ components:
           items:
             type: string
           type: array
+        compose_check:
+          description: A check of the compose file from a repository that is running or that failed (Check now); null otherwise.
+          allOf:
+            - $ref: '#/components/schemas/ComposeCheckRun'
+          nullable: true
         last_deploy_check:
-          description: Null unless the compose file comes from a repository and the service has deployed since v0.25.0.
+          description: Null unless the compose file comes from a repository and the service has deployed since v0.25.0, or been checked.
           allOf:
             - $ref: '#/components/schemas/DeployCheck'
           nullable: true
