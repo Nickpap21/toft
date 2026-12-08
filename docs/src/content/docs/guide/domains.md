@@ -150,12 +150,60 @@ Without a DNS provider, a deploy with a wildcard domain is refused before
 anything changes. Wildcards don't run on the panel's own server: deploy the
 service to a server you added.
 
+## Redirects
+
+A domain can redirect to another domain of the same service instead of
+serving the app: `www.example.com` to `example.com`, or the other way round.
+The redirect keeps the path and the query and always goes to HTTPS, in one
+step: `http://www.example.com/pricing?plan=team` answers with
+`https://example.com/pricing?plan=team`.
+
+- **Both names at once.** In **Add domain**, a name that starts with `www.`
+  offers the name without it, and any other exact name offers its `www.`
+  name. Add the two together and pick which one redirects, or have both serve
+  the app.
+- **A name the service already has.** In the domain's **⋯** menu, choose
+  **Redirect to…** and the name it goes to. **Serve the app**, in the same
+  menu, undoes it.
+
+Like every domain change, a redirect takes effect at the service's next
+deploy. The name that redirects needs its own DNS record and gets its own
+certificate, so its `https://` address works too. Basic auth and the IP
+allowlist are the target's: the redirect answers before either.
+
+A redirect is **permanent** unless you choose **temporary**. Search engines
+move a permanently redirected name's ranking to the target. Browsers remember
+a permanent redirect, even after you change it: choose temporary while you
+try it out, then make it permanent.
+
+A redirect is refused when:
+
+- its target redirects too, or names already redirect to the name itself: a
+  redirect never leads to another redirect;
+- either name is a wildcard or a temporary `sslip.io` address;
+- the target isn't one of the service's own domains.
+
+A domain that other names redirect to can't be removed while they do. Remove
+those names, or have them serve the app, first.
+
+The service's domains list checks each redirect when it opens. **Answers 200
+instead of redirecting** means something in front of the server serves the
+name itself, such as a proxy's cache or page rule.
+
+### Behind Cloudflare
+
+With Cloudflare's proxy in front of a domain, set the zone's SSL/TLS mode to
+**Full (strict)**. In **Flexible** mode Cloudflare speaks plain HTTP to the
+server, Toft answers with a redirect to HTTPS, and the browser loops. A
+Cloudflare redirect or page rule for a name wins over the one set here.
+
 ## What Toft doesn't do
 
 - **Default hostnames after creation.** A service gets a generated name only
   when it is created with one (above); add a domain to reach any other
   service. Preview environments get `sslip.io` names without a preview domain
   ([Previews](/toft/guide/previews/)).
-- **Redirects between names.** There are no redirect rules, such as `www` to
-  the bare domain. Add both names to the service, or redirect in your app.
+- **Redirects to another service or site.** A domain redirects only to
+  another domain of the same service, with the same path. For anything else,
+  redirect in your app.
 - **Certificates you bring.** Every certificate comes from Let's Encrypt.
