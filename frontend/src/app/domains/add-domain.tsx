@@ -204,7 +204,7 @@ export function AddDomain({
                   <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-fg">
                     <input type="checkbox" checked={on} onChange={(e) => setAlso(e.target.checked)} className="h-4 w-4 flex-none accent-accent" />
                     <span>
-                      {existing ? "Redirect it to" : "Also add"} <span className="font-mono font-normal [overflow-wrap:anywhere]">{other}</span>
+                      {existing ? "Redirect it to" : "Also add"} <span className="font-mono [overflow-wrap:anywhere]">{other}</span>
                     </span>
                   </label>
                   {existing && (
