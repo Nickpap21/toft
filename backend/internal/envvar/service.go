@@ -3,6 +3,7 @@ package envvar
 import (
 	"context"
 
+	"github.com/Nickpap21/toft/backend/internal/dbtx"
 	"github.com/Nickpap21/toft/backend/pkg/actor"
 	"github.com/Nickpap21/toft/backend/pkg/listversion"
 	"go.uber.org/zap"
@@ -14,6 +15,33 @@ type Service struct {
 	agents  AgentGate
 	copies  PreviewCopies
 	reveals Reveals
+	stacks  Stacks
+}
+
+// Stacks records what reads a service's or an environment's variables (a
+// compose file stored in Toft) after they change. Satisfied by
+// *deploypolicy.Service.
+type Stacks interface {
+	RecordStored(ctx context.Context, serviceID string)
+	RecordEnvironment(ctx context.Context, environmentID string)
+}
+
+// WithStacks re-records them after each write.
+func (s *Service) WithStacks(st Stacks) { s.stacks = st }
+
+// changed tells Stacks a service's (or with environmentID, an
+// environment's) variables changed. Not inside a transaction: Stacks reads
+// outside it, before it commits, so the caller records after it.
+func (s *Service) changed(ctx context.Context, serviceID, environmentID string, err error) {
+	if err != nil || s == nil || s.stacks == nil || dbtx.Active(ctx) {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if environmentID != "" {
+		s.stacks.RecordEnvironment(ctx, environmentID)
+		return
+	}
+	s.stacks.RecordStored(ctx, serviceID)
 }
 
 // Reveals deletes every kept copy of a service's secret (D-160) once its
@@ -101,7 +129,9 @@ func (s *Service) Upsert(ctx context.Context, serviceID, by string, input Upsert
 	if err := validateKey(input.Key); err != nil {
 		return nil, err
 	}
-	return s.repo.Upsert(ctx, serviceID, by, input)
+	v, err := s.repo.Upsert(ctx, serviceID, by, input)
+	s.changed(ctx, serviceID, "", err)
+	return v, err
 }
 
 // Set creates or updates one plain env var (deployment.EnvVarSetter), and
@@ -124,13 +154,17 @@ func (s *Service) Set(ctx context.Context, serviceID, key, value string) (prev s
 // Swap sets the service's own plain variable key to value only while it is
 // still from; it never creates one (deployment.EnvVarSwapper).
 func (s *Service) Swap(ctx context.Context, serviceID, key, from, value string) error {
-	return s.repo.Swap(ctx, serviceID, key, from, value)
+	err := s.repo.Swap(ctx, serviceID, key, from, value)
+	s.changed(ctx, serviceID, "", err)
+	return err
 }
 
 // Unset deletes the service's own plain variable key only while it is still
 // value (deployment.EnvVarSetter); never a secret, nor the environment's.
 func (s *Service) Unset(ctx context.Context, serviceID, key, value string) error {
-	return s.repo.Unset(ctx, serviceID, key, value)
+	err := s.repo.Unset(ctx, serviceID, key, value)
+	s.changed(ctx, serviceID, "", err)
+	return err
 }
 
 func (s *Service) List(ctx context.Context, serviceID string) ([]EnvVar, error) {
@@ -147,7 +181,9 @@ func (s *Service) ListVersioned(ctx context.Context, serviceID string) ([]EnvVar
 }
 
 func (s *Service) Delete(ctx context.Context, serviceID, key string) error {
-	return s.repo.Delete(ctx, serviceID, key)
+	err := s.repo.Delete(ctx, serviceID, key)
+	s.changed(ctx, serviceID, "", err)
+	return err
 }
 
 // BulkUpsert replaces the service's env vars if version is still what is
@@ -165,6 +201,7 @@ func (s *Service) BulkUpsert(ctx context.Context, serviceID, by, version string,
 		}
 	}
 	saved, err := s.repo.BulkUpsert(ctx, serviceID, by, version, vars)
+	s.changed(ctx, serviceID, "", err)
 	if err != nil {
 		return nil, "", err
 	}
@@ -192,7 +229,9 @@ func (s *Service) CreateSecret(ctx context.Context, serviceID, by string, input 
 	if err := validateKey(input.Key); err != nil {
 		return nil, err
 	}
-	return s.repo.CreateSecret(ctx, serviceID, by, input)
+	sec, err := s.repo.CreateSecret(ctx, serviceID, by, input)
+	s.changed(ctx, serviceID, "", err)
+	return sec, err
 }
 
 // InheritEnvironment gives the service its own copy of what its
@@ -207,6 +246,7 @@ func (s *Service) ReplaceSecret(ctx context.Context, serviceID, by, key, plainVa
 	if err := s.repo.UpdateSecret(ctx, serviceID, by, key, plainValue); err != nil {
 		return err
 	}
+	s.changed(ctx, serviceID, "", nil)
 	return s.forget(ctx, serviceID, key)
 }
 
@@ -214,6 +254,7 @@ func (s *Service) DeleteSecret(ctx context.Context, serviceID, key string) error
 	if err := s.repo.DeleteSecret(ctx, serviceID, key); err != nil {
 		return err
 	}
+	s.changed(ctx, serviceID, "", nil)
 	return s.forget(ctx, serviceID, key)
 }
 
@@ -290,7 +331,9 @@ func (e EnvironmentVars) Upsert(ctx context.Context, environmentID, by string, i
 	if err := validateKey(input.Key); err != nil {
 		return nil, err
 	}
-	return e.repo.UpsertEnvironmentVar(ctx, environmentID, by, input)
+	v, err := e.repo.UpsertEnvironmentVar(ctx, environmentID, by, input)
+	e.svc.changed(ctx, "", environmentID, err)
+	return v, err
 }
 
 // BulkUpsert replaces the plain variables if version is still what is stored
@@ -306,6 +349,7 @@ func (e EnvironmentVars) BulkUpsert(ctx context.Context, environmentID, by, vers
 		}
 	}
 	saved, err := e.repo.ReplaceEnvironmentVars(ctx, environmentID, by, version, vars)
+	e.svc.changed(ctx, "", environmentID, err)
 	if err != nil {
 		return nil, "", err
 	}
@@ -313,7 +357,9 @@ func (e EnvironmentVars) BulkUpsert(ctx context.Context, environmentID, by, vers
 }
 
 func (e EnvironmentVars) Delete(ctx context.Context, environmentID, key string) error {
-	return e.repo.DeleteEnvironmentVar(ctx, environmentID, key)
+	err := e.repo.DeleteEnvironmentVar(ctx, environmentID, key)
+	e.svc.changed(ctx, "", environmentID, err)
+	return err
 }
 
 func (e EnvironmentVars) ListSecrets(ctx context.Context, environmentID string) ([]SecretDTO, error) {
@@ -325,14 +371,20 @@ func (e EnvironmentVars) CreateSecret(ctx context.Context, environmentID, by str
 	if err := validateKey(input.Key); err != nil {
 		return nil, err
 	}
-	return e.repo.CreateEnvironmentSecret(ctx, environmentID, by, input)
+	sec, err := e.repo.CreateEnvironmentSecret(ctx, environmentID, by, input)
+	e.svc.changed(ctx, "", environmentID, err)
+	return sec, err
 }
 
 // ReplaceSecret replaces a secret's value (ErrNotFound).
 func (e EnvironmentVars) ReplaceSecret(ctx context.Context, environmentID, by, key, plainValue string) error {
-	return e.repo.UpdateEnvironmentSecret(ctx, environmentID, by, key, plainValue)
+	err := e.repo.UpdateEnvironmentSecret(ctx, environmentID, by, key, plainValue)
+	e.svc.changed(ctx, "", environmentID, err)
+	return err
 }
 
 func (e EnvironmentVars) DeleteSecret(ctx context.Context, environmentID, key string) error {
-	return e.repo.DeleteEnvironmentSecret(ctx, environmentID, key)
+	err := e.repo.DeleteEnvironmentSecret(ctx, environmentID, key)
+	e.svc.changed(ctx, "", environmentID, err)
+	return err
 }

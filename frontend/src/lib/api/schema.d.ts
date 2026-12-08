@@ -7661,15 +7661,15 @@ export interface components {
              */
             snoozed_until?: string | null;
             /**
-             * @description How much it needs someone (D-140), the list's order. problem: something broken (a failed deploy, a failed panel upgrade; alerts server_unreachable, agent_offline, backup_failed, service_down, container_exited, panel_container, mirror_failing, agent_frozen, agent_outdated, service_restarting, lookalike_container). waiting: an agent's request, which expires. warning: the other alerts, exposed_tool, setup_login, https_redeploy, no_backup, no_watchdog, kit_out_of_date. request: preview_approval, assigned, due, stale_page.
+             * @description How much it needs someone (D-140), the list's order. problem: something broken (a failed deploy, a failed panel upgrade; alerts server_unreachable, agent_offline, backup_failed, service_down, container_exited, panel_container, mirror_failing, agent_frozen, agent_outdated, service_restarting, lookalike_container). waiting: an agent's request, which expires. warning: the other alerts, exposed_tool, setup_login, https_redeploy, no_backup, no_watchdog, kit_out_of_date, compose_unreviewed. request: preview_approval, assigned, due, stale_page.
              * @enum {string}
              */
             severity: "problem" | "waiting" | "warning" | "request";
             /**
-             * @description no_watchdog: this panel has no watchdog URL, for instance operators; a mark puts it off for 7 days. kit_out_of_date (D-163): Setup.kit_out_of_date, for instance operators; gone when the current kit is acknowledged, and a mark puts it off for 7 days. upgrade_failed: the panel's last upgrade rolled back or stopped, for instance operators; title is Upgrade to v0.40.0 failed and rolled back (stopped: Upgrade to v0.40.0 failed), detail which release runs, error the upgrade's; gone when a later upgrade succeeds. setup_login: a catalog app whoever opens first becomes the admin of (the template's setup_login) with basic auth still on; service_id names it, title is Set up uptime’s admin account, then turn off its temporary login, for owners and developers; gone when its basic auth is off. https_redeploy (D-159): a running service whose temporary (sslip.io) address got its certificate after its live deployment started, which serves it over plain HTTP, when Toft did not redeploy it itself (a protected environment, settings saved since, a stack it cannot bring up unchanged); service_id names it, title is Redeploy web to switch it to HTTPS (behind basic auth, whose address redirects to HTTPS already and whose TOFT_URL still says http://: Redeploy web to give it its HTTPS address), for owners and developers. no_backup (D-43): a server with no backup destination (nor another entry for the same machine with one) that holds the workspace's databases or volumes (an inline compose file's counted inside it; a compose file in a repository counts as a compose stack); server_id names it, and is absent for the panel host, which for an instance operator also counts Toft's own database; detail says what is at risk, as 2 databases, 3 volumes, no backups; for owners and developers (operators: the panel host's). exposed_tool: an admin tool (phpMyAdmin, Adminer, pgAdmin, Mailpit, MailHog, RedisInsight; the service's kind is tool) anyone can open at its address, with neither basic auth nor an IP allowlist; service_id names it, for owners and developers. due (D-90): an open issue assigned to the caller, due by tomorrow in the workspace's time zone. preview_approval (D-97): a preview waiting for an owner or developer to approve sha, its pull request's head. agent_approval (D-100): an agent's call waiting for an owner or developer (approval_id), until expires_at; title is what it asks, as Deploy storefront / api in production.
+             * @description compose_unreviewed: compose stacks with a key or value the compose allowlist hasn't reviewed and no grant allows, or not checked by this release's allowlist (stacks lists them; title is 4 stacks, detail what the instance's policy_mode makes of them). Instance operators see every workspace's stacks, owners and developers their workspace's; a mark puts it off for 7 days; gone when no stack is left on it. no_watchdog: this panel has no watchdog URL, for instance operators; a mark puts it off for 7 days. kit_out_of_date (D-163): Setup.kit_out_of_date, for instance operators; gone when the current kit is acknowledged, and a mark puts it off for 7 days. upgrade_failed: the panel's last upgrade rolled back or stopped, for instance operators; title is Upgrade to v0.40.0 failed and rolled back (stopped: Upgrade to v0.40.0 failed), detail which release runs, error the upgrade's; gone when a later upgrade succeeds. setup_login: a catalog app whoever opens first becomes the admin of (the template's setup_login) with basic auth still on; service_id names it, title is Set up uptime’s admin account, then turn off its temporary login, for owners and developers; gone when its basic auth is off. https_redeploy (D-159): a running service whose temporary (sslip.io) address got its certificate after its live deployment started, which serves it over plain HTTP, when Toft did not redeploy it itself (a protected environment, settings saved since, a stack it cannot bring up unchanged); service_id names it, title is Redeploy web to switch it to HTTPS (behind basic auth, whose address redirects to HTTPS already and whose TOFT_URL still says http://: Redeploy web to give it its HTTPS address), for owners and developers. no_backup (D-43): a server with no backup destination (nor another entry for the same machine with one) that holds the workspace's databases or volumes (an inline compose file's counted inside it; a compose file in a repository counts as a compose stack); server_id names it, and is absent for the panel host, which for an instance operator also counts Toft's own database; detail says what is at risk, as 2 databases, 3 volumes, no backups; for owners and developers (operators: the panel host's). exposed_tool: an admin tool (phpMyAdmin, Adminer, pgAdmin, Mailpit, MailHog, RedisInsight; the service's kind is tool) anyone can open at its address, with neither basic auth nor an IP allowlist; service_id names it, for owners and developers. due (D-90): an open issue assigned to the caller, due by tomorrow in the workspace's time zone. preview_approval (D-97): a preview waiting for an owner or developer to approve sha, its pull request's head. agent_approval (D-100): an agent's call waiting for an owner or developer (approval_id), until expires_at; title is what it asks, as Deploy storefront / api in production.
              * @enum {string}
              */
-            kind: "deploy_failed" | "alert" | "assigned" | "due" | "stale_page" | "preview_approval" | "agent_approval" | "exposed_tool" | "no_backup" | "no_watchdog" | "kit_out_of_date" | "https_redeploy" | "setup_login" | "upgrade_failed";
+            kind: "deploy_failed" | "alert" | "assigned" | "due" | "stale_page" | "preview_approval" | "agent_approval" | "exposed_tool" | "no_backup" | "no_watchdog" | "kit_out_of_date" | "https_redeploy" | "setup_login" | "upgrade_failed" | "compose_unreviewed";
             /** @enum {string} */
             category: "deploys" | "code" | "issues" | "docs" | "servers";
             title: string;
@@ -7695,6 +7695,29 @@ export interface components {
             approval_id?: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @description A compose_unreviewed item's stacks, its own workspace's first. */
+            stacks?: components["schemas"]["ComposeStack"][];
+            /**
+             * @description A compose_unreviewed item's instance mode. enforce refuses these from the next release; warn logs them and won't refuse them.
+             * @enum {string}
+             */
+            policy_mode?: "enforce" | "warn";
+        };
+        ComposeStack: {
+            service_id: string;
+            service: string;
+            /** @description Empty for a workspace service. */
+            project_id: string;
+            project: string;
+            environment: string;
+            org_id: string;
+            org: string;
+            /** @description Its compose file comes from a repository, so Check now can check it. */
+            from_repository: boolean;
+            /** @description Not checked by this release's allowlist: a stack from a repository not deployed or checked since, or a stored one the panel hasn't recorded yet (it does at startup). keys is empty then. */
+            not_checked: boolean;
+            /** @description What no grant allows, by key (ports, build.cache_to), each once. */
+            keys: string[];
         };
         Preview: {
             pull_number: number;
@@ -9858,8 +9881,10 @@ export interface components {
             last_deploy_check: components["schemas"]["DeployCheck"] | null;
             /** @description Names the values a grant would approve now. A grant sends it back, so it approves what the operator saw. */
             values_digest: string;
-            /** @description What the compose allowlist hasn't reviewed in the service's compose file (for one from a repository, its last deploy's), each with the project's grant that allows it. Reported only, not enforced yet. */
+            /** @description What the compose allowlist hasn't reviewed in the service's compose file, as its last check recorded it (a deploy, Check now, or for a stored file its last save), each with the project's grant that allows it. Reported only, not enforced yet. Empty when not_checked. */
             unreviewed: components["schemas"]["UnreviewedFinding"][];
+            /** @description A compose stack this release's allowlist hasn't checked: from a repository, not deployed or checked since the upgrade (Check now clears it); stored in Toft, not recorded yet (the panel records it at startup). False for anything else. */
+            not_checked: boolean;
         };
         UnreviewedFinding: {
             rule: string;
@@ -9930,6 +9955,10 @@ export interface components {
             allowed_values: components["schemas"]["PinnedValue"][] | null;
             /** @description As in ServicePolicy. */
             last_deploy_check: components["schemas"]["DeployCheck"] | null;
+            /** @description As in ServicePolicy. A compose stack is listed when it has one, or is not_checked. */
+            unreviewed: components["schemas"]["UnreviewedFinding"][];
+            /** @description As in ServicePolicy. */
+            not_checked: boolean;
         };
         Report: {
             mode: string;

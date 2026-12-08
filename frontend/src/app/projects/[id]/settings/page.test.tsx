@@ -121,7 +121,7 @@ describe("Project settings", () => {
     const nav = await screen.findByRole("navigation", { name: "On this page" });
     await within(nav).findByRole("button", { name: /API keys/ });
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "General", "Previews", "Agents", "Deploy on push", "Issues", "Logs and metrics", "API keys2", "Delete storefront",
+      "General", "Previews", "Agents", "Deploy on push", "Issues", "Logs and metrics", "Compose keys allowed", "API keys2", "Delete storefront",
     ]);
   });
 

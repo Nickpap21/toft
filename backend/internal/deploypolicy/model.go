@@ -159,26 +159,25 @@ func (e *Exception) state(v Violation) string {
 	return StatePending
 }
 
-// LastCheck is the last deploy-time check of a compose file from a
-// repository: its violations of grantable rules, for an operator to approve.
+// LastCheck is the last check of a compose stack: for a file from a
+// repository, a deploy's or Check now's, with its violations of grantable
+// rules for an operator to approve; for one stored in Toft, Toft's record of
+// its allowlist findings.
 type LastCheck struct {
 	CommitSHA string
 	CheckedAt time.Time
-	// Source is CheckSourceDeploy or CheckSourceCheck (Check now, by
-	// CheckedBy: "" once that user is deleted).
+	// Source is CheckSourceDeploy, CheckSourceCheck (Check now, by
+	// CheckedBy: "" once that user is deleted) or CheckSourceSave.
 	Source        string
 	CheckedBy     string
 	CheckedByName string
 	Values        []PinnedValue
-	// Unreviewed are the compose allowlist's findings, without grants.
+	// Unreviewed are the compose allowlist's findings, without grants; nil
+	// when the row has none (one from before the allowlist).
 	Unreviewed []UnreviewedFinding
-}
-
-func (c *LastCheck) unreviewed() []UnreviewedFinding {
-	if c == nil {
-		return nil
-	}
-	return c.Unreviewed
+	// AllowlistVersion is composespec.AllowlistVersion of the release that
+	// checked it; "" before 0093.
+	AllowlistVersion string
 }
 
 // DeployCheckView is a LastCheck as the API shows it, each violation with
@@ -196,6 +195,9 @@ type DeployCheckView struct {
 const (
 	CheckSourceDeploy = "deploy"
 	CheckSourceCheck  = "check"
+	// CheckSourceSave: a compose file stored in Toft, recorded when it or
+	// its variables are saved, when it deploys and at the panel's start.
+	CheckSourceSave = "save"
 )
 
 func (c *LastCheck) view(exc *Exception) *DeployCheckView {
@@ -478,10 +480,12 @@ type ServicePolicy struct {
 	// ValuesDigest names the values a grant would approve now; a grant
 	// sends it back, so it approves what the operator was shown.
 	ValuesDigest string `json:"values_digest"`
-	// Unreviewed are the compose allowlist's findings (for a compose file
-	// from a repository, its last deploy's), each with the project's grant
-	// that allows it, if one does. Report-only for now.
+	// Unreviewed are the compose allowlist's findings as the stack's last
+	// check recorded them, each with the project's grant that allows it, if
+	// one does. Report-only for now. Empty when NotChecked.
 	Unreviewed []UnreviewedFinding `json:"unreviewed"`
+	// NotChecked: a compose stack this release's allowlist hasn't checked.
+	NotChecked bool `json:"not_checked"`
 	// ComposeCheck is Check now while it runs or when it failed.
 	ComposeCheck *ComposeCheckRun `json:"compose_check"`
 }
@@ -515,8 +519,10 @@ type ReportEntry struct {
 	// AllowedValues are the values the exception approved; null without
 	// one, or for one from before v0.25.0, which covers any value.
 	AllowedValues []PinnedValue `json:"allowed_values"`
-	// LastDeployCheck is as in ServicePolicy.
-	LastDeployCheck *DeployCheckView `json:"last_deploy_check"`
+	// LastDeployCheck, Unreviewed and NotChecked are as in ServicePolicy.
+	LastDeployCheck *DeployCheckView    `json:"last_deploy_check"`
+	Unreviewed      []UnreviewedFinding `json:"unreviewed"`
+	NotChecked      bool                `json:"not_checked"`
 }
 
 // Report is the GET /deploy-policy/violations response.

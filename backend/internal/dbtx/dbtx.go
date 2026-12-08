@@ -47,6 +47,12 @@ func (r Runner) InTx(ctx context.Context, fn func(ctx context.Context) error) er
 	return nil
 }
 
+// Active reports whether ctx carries InTx's transaction.
+func Active(ctx context.Context) bool {
+	_, ok := ctx.Value(key{}).(pgx.Tx)
+	return ok
+}
+
 // On is the transaction InTx put in ctx, or db outside one.
 func On(ctx context.Context, db DB) DB {
 	if tx, ok := ctx.Value(key{}).(pgx.Tx); ok {

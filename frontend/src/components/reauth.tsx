@@ -33,6 +33,9 @@ const HOST_WHY = "Host shells and host keys act on the server itself, so Toft as
  *  not the host shells' sentence. */
 export const GRANT_EXCEPTION_WHY = "An exception lets this service deploy what the deploy policy refuses, so Toft asks for your password first.";
 export const REVOKE_EXCEPTION_WHY = "Revoking an exception changes what this service may deploy, so Toft asks for your password first.";
+/** Allowing a project a compose key at a value, or removing that. */
+export const ALLOW_KEY_WHY = "Allowing a compose key changes what every service of the project may deploy, so Toft asks for your password first.";
+export const REVOKE_KEY_WHY = "Revoking an allowed key changes what the project's services may deploy, so Toft asks for your password first.";
 
 const ReauthContext = createContext<Confirm>(async () => false);
 

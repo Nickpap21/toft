@@ -33,7 +33,7 @@ export function deploymentHref(projectId: string, serviceId: string, deploymentI
 
 /** "panel" items show under All only: the panel itself (D-68). */
 export type NeedsTab = "deploys" | "services" | "servers" | "panel" | "code" | "issues" | "docs";
-export type NeedsIcon = "failed" | "service" | "server" | "disk" | "volume" | "issue" | "doc" | "preview" | "agent" | "backup" | "kit";
+export type NeedsIcon = "failed" | "service" | "server" | "disk" | "volume" | "issue" | "doc" | "preview" | "agent" | "backup" | "kit" | "warning";
 
 export interface NeedsItem {
   key: string;
@@ -59,6 +59,9 @@ export interface NeedsItem {
   disk?: { serverId: string | null; where: string };
   /** Marking it done only puts it off for 7 days: its cause is still there. */
   snoozes?: boolean;
+  /** compose_unreviewed: its stacks, listed under it; Open report is for
+   *  instance operators only. */
+  stacks?: NonNullable<NeedsYouItem["stacks"]>;
 }
 
 export type Severity = NeedsYouItem["severity"];
@@ -235,6 +238,13 @@ function row(it: NeedsYouItem, now: number): Built {
         ...base, tab: "servers", icon: "server", tone: "pending", kind: "No backups", title: it.title, meta: it.detail,
         action: "Set up backups", href: it.server_id ? `/servers/${it.server_id}#backup` : "/settings/backups#panel-host",
         noun: ["a server without backups", "servers without backups"],
+      };
+    case "compose_unreviewed":
+      return {
+        ...base, tab: "deploys", icon: "warning", tone: "pending",
+        kind: it.policy_mode === "warn" ? "Not reviewed" : "Refused from the next release", title: it.title, meta: it.detail,
+        action: "Open report", href: "/instance/deploy-policy#compose", noun: ["a compose stack to review", "compose stacks to review"],
+        stacks: it.stacks ?? [],
       };
     case "no_watchdog":
       return {

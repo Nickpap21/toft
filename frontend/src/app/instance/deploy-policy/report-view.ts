@@ -115,3 +115,47 @@ export function exceptionValues(e: DeployPolicyReportEntry): ExceptionValues {
   }
   return { values, state: pending.length > 0 ? "pending" : "pinned" };
 }
+
+/** The compose stacks with a key outside the defaults, or not checked by
+ *  this release's allowlist, by workspace (board ComposeAllowlist). */
+export function composeStacks(report: DeployPolicyReport): { groups: WorkspaceGroup[]; count: number } {
+  const byOrg = new Map<string, WorkspaceGroup>();
+  let count = 0;
+  for (const e of report.services) {
+    if (!e.not_checked && !e.unreviewed.some((f) => !f.grant)) continue;
+    count++;
+    const key = e.org_id || "none";
+    const g = byOrg.get(key) ?? { orgId: e.org_id, orgName: e.org_name, entries: [] };
+    g.entries.push(e);
+    byOrg.set(key, g);
+  }
+  return { groups: [...byOrg.values()], count };
+}
+
+/** The report board's order: refused, then can't be allowed, then allowed. */
+export const byReportOrder = (findings: DeployPolicyReportEntry["unreviewed"]) => {
+  const rank = (f: DeployPolicyReportEntry["unreviewed"][number]) => (f.grant ? 2 : f.key ? 0 : 1);
+  return [...findings].sort((a, b) => rank(a) - rank(b));
+};
+
+/** A stack's findings in one line: "ports refused from the next release ·
+ *  build.cache_to can't be allowed · dns allowed for storefront". */
+export function composeSummary(e: DeployPolicyReportEntry, warn: boolean, key: (f: DeployPolicyReportEntry["unreviewed"][number]) => string): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const f of byReportOrder(e.unreviewed)) {
+    const k = key(f);
+    const part = f.grant
+      ? `${k} allowed for ${e.project_name}`
+      : !f.key
+        ? `${k} can’t be allowed`
+        : warn
+          ? `${k} not reviewed`
+          : `${k} refused from the next release`;
+    if (!seen.has(part)) {
+      seen.add(part);
+      parts.push(part);
+    }
+  }
+  return parts.join(" · ");
+}

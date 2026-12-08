@@ -35,23 +35,25 @@ func (q *Queries) DeleteComposeKeyGrant(ctx context.Context, arg DeleteComposeKe
 
 const getPolicyCheck = `-- name: GetPolicyCheck :one
 SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
-       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 WHERE c.service_id = $1
 `
 
 type GetPolicyCheckRow struct {
-	CommitSha     string             `json:"commit_sha"`
-	CheckedAt     pgtype.Timestamptz `json:"checked_at"`
-	Violations    []byte             `json:"violations"`
-	Unreviewed    []byte             `json:"unreviewed"`
-	Source        string             `json:"source"`
-	CheckedBy     string             `json:"checked_by"`
-	CheckedByName string             `json:"checked_by_name"`
+	CommitSha        string             `json:"commit_sha"`
+	CheckedAt        pgtype.Timestamptz `json:"checked_at"`
+	Violations       []byte             `json:"violations"`
+	Unreviewed       []byte             `json:"unreviewed"`
+	Source           string             `json:"source"`
+	CheckedBy        string             `json:"checked_by"`
+	CheckedByName    string             `json:"checked_by_name"`
+	AllowlistVersion string             `json:"allowlist_version"`
 }
 
-// The last check of a service's compose file from a repository: a deploy's,
-// or Check now's.
+// The last check of a service's compose file: a deploy's or Check now's
+// for one from a repository, a save's for one stored in Toft.
 func (q *Queries) GetPolicyCheck(ctx context.Context, serviceID pgtype.UUID) (GetPolicyCheckRow, error) {
 	row := q.db.QueryRow(ctx, getPolicyCheck, serviceID)
 	var i GetPolicyCheckRow
@@ -63,6 +65,7 @@ func (q *Queries) GetPolicyCheck(ctx context.Context, serviceID pgtype.UUID) (Ge
 		&i.Source,
 		&i.CheckedBy,
 		&i.CheckedByName,
+		&i.AllowlistVersion,
 	)
 	return i, err
 }
@@ -261,21 +264,63 @@ func (q *Queries) InsertComposeKeyGrant(ctx context.Context, arg InsertComposeKe
 	return i, err
 }
 
+const listInlineStacksToRecord = `-- name: ListInlineStacksToRecord :many
+SELECT s.id::text AS id
+FROM services s
+LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
+WHERE s.source_type = 'docker-compose' AND s.compose_repo_url = '' AND s.repository_id IS NULL
+  AND ($1::uuid IS NULL OR s.environment_id = $1::uuid)
+  AND (NOT $2::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM $3::text OR c.findings_at IS DISTINCT FROM c.checked_at)
+ORDER BY s.id
+`
+
+type ListInlineStacksToRecordParams struct {
+	EnvironmentID    pgtype.UUID `json:"environment_id"`
+	OnlyStale        bool        `json:"only_stale"`
+	AllowlistVersion string      `json:"allowlist_version"`
+}
+
+// Compose stacks stored in Toft whose findings to record: those of an
+// environment (its variables changed), or every one whose row is missing,
+// from another allowlist or left from a repository (the panel's start).
+// Preview copies included: each deploys its own copy of the file.
+func (q *Queries) ListInlineStacksToRecord(ctx context.Context, arg ListInlineStacksToRecordParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listInlineStacksToRecord, arg.EnvironmentID, arg.OnlyStale, arg.AllowlistVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPolicyChecks = `-- name: ListPolicyChecks :many
 SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
-       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 `
 
 type ListPolicyChecksRow struct {
-	ServiceID     string             `json:"service_id"`
-	CommitSha     string             `json:"commit_sha"`
-	CheckedAt     pgtype.Timestamptz `json:"checked_at"`
-	Violations    []byte             `json:"violations"`
-	Unreviewed    []byte             `json:"unreviewed"`
-	Source        string             `json:"source"`
-	CheckedBy     string             `json:"checked_by"`
-	CheckedByName string             `json:"checked_by_name"`
+	ServiceID        string             `json:"service_id"`
+	CommitSha        string             `json:"commit_sha"`
+	CheckedAt        pgtype.Timestamptz `json:"checked_at"`
+	Violations       []byte             `json:"violations"`
+	Unreviewed       []byte             `json:"unreviewed"`
+	Source           string             `json:"source"`
+	CheckedBy        string             `json:"checked_by"`
+	CheckedByName    string             `json:"checked_by_name"`
+	AllowlistVersion string             `json:"allowlist_version"`
 }
 
 func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, error) {
@@ -296,6 +341,7 @@ func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, 
 			&i.Source,
 			&i.CheckedBy,
 			&i.CheckedByName,
+			&i.AllowlistVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -504,6 +550,110 @@ func (q *Queries) ListProjectComposeKeyGrants(ctx context.Context, arg ListProje
 	return items, nil
 }
 
+const listReviewGrants = `-- name: ListReviewGrants :many
+SELECT g.project_id::text AS project_id, g.key, g.fingerprint
+FROM compose_key_grants g
+JOIN projects p ON p.id = g.project_id
+WHERE $1::uuid IS NULL OR p.org_id = $1::uuid
+`
+
+type ListReviewGrantsRow struct {
+	ProjectID   string `json:"project_id"`
+	Key         string `json:"key"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// The compose key grants Needs you matches the stacks' findings against:
+// the workspace's projects' (the instance's when org_id is NULL).
+func (q *Queries) ListReviewGrants(ctx context.Context, orgID pgtype.UUID) ([]ListReviewGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listReviewGrants, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReviewGrantsRow{}
+	for rows.Next() {
+		var i ListReviewGrantsRow
+		if err := rows.Scan(&i.ProjectID, &i.Key, &i.Fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewStacks = `-- name: ListReviewStacks :many
+SELECT s.id::text AS id, s.name, (s.compose_repo_url <> '' OR s.repository_id IS NOT NULL)::bool AS from_repository,
+       COALESCE(p.id::text, '')::text AS project_id, COALESCE(p.name, '')::text AS project_name,
+       COALESCE(e.name, '')::text AS environment_name,
+       COALESCE(o.id::text, '')::text AS org_id, COALESCE(o.name, '')::text AS org_name,
+       c.unreviewed, COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version, c.checked_at,
+       COALESCE(c.source, '')::text AS source
+FROM services s
+LEFT JOIN environments e ON e.id = s.environment_id
+LEFT JOIN projects p ON p.id = COALESCE(e.project_id, s.project_id)
+LEFT JOIN organizations o ON o.id = CASE WHEN s.scope = 'org' THEN s.scoped_org_id ELSE p.org_id END
+LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
+WHERE s.source_type = 'docker-compose' AND s.preview_of IS NULL
+  AND ($1::uuid IS NULL OR o.id = $1::uuid)
+ORDER BY o.name, p.name NULLS LAST, s.name
+`
+
+type ListReviewStacksRow struct {
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	FromRepository   bool               `json:"from_repository"`
+	ProjectID        string             `json:"project_id"`
+	ProjectName      string             `json:"project_name"`
+	EnvironmentName  string             `json:"environment_name"`
+	OrgID            string             `json:"org_id"`
+	OrgName          string             `json:"org_name"`
+	Unreviewed       []byte             `json:"unreviewed"`
+	AllowlistVersion string             `json:"allowlist_version"`
+	CheckedAt        pgtype.Timestamptz `json:"checked_at"`
+	Source           string             `json:"source"`
+}
+
+// Needs you's compose stacks: every compose service of the workspace (of
+// the instance when org_id is NULL) but preview copies, with its check
+// row's findings, allowlist version and source. unreviewed is NULL without
+// a row.
+func (q *Queries) ListReviewStacks(ctx context.Context, orgID pgtype.UUID) ([]ListReviewStacksRow, error) {
+	rows, err := q.db.Query(ctx, listReviewStacks, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReviewStacksRow{}
+	for rows.Next() {
+		var i ListReviewStacksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.FromRepository,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.EnvironmentName,
+			&i.OrgID,
+			&i.OrgName,
+			&i.Unreviewed,
+			&i.AllowlistVersion,
+			&i.CheckedAt,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceComposeKeyGrants = `-- name: ListServiceComposeKeyGrants :many
 SELECT g.id::text AS id, g.key, g.fingerprint, g.value, g.reason, COALESCE(g.granted_by::text, '')::text AS granted_by,
        COALESCE(u.name, '')::text AS granted_by_name, COALESCE(u.email, '')::text AS granted_by_email, g.created_at
@@ -588,29 +738,37 @@ func (q *Queries) RepinPolicyValues(ctx context.Context, arg RepinPolicyValuesPa
 }
 
 const upsertPolicyCheck = `-- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by)
-VALUES ($1, $2, NOW(), $3, $4, CASE WHEN $5::uuid IS NULL THEN 'deploy' ELSE 'check' END, $5::uuid)
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version, findings_at)
+VALUES ($1, $2, NOW(), $3, $4, $5, $6::uuid, $7, NOW())
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
-    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by
+    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by,
+    allowlist_version = EXCLUDED.allowlist_version, findings_at = EXCLUDED.findings_at
 `
 
 type UpsertPolicyCheckParams struct {
-	ServiceID  pgtype.UUID `json:"service_id"`
-	CommitSha  string      `json:"commit_sha"`
-	Violations []byte      `json:"violations"`
-	Unreviewed []byte      `json:"unreviewed"`
-	CheckedBy  pgtype.UUID `json:"checked_by"`
+	ServiceID        pgtype.UUID `json:"service_id"`
+	CommitSha        string      `json:"commit_sha"`
+	Violations       []byte      `json:"violations"`
+	Unreviewed       []byte      `json:"unreviewed"`
+	Source           string      `json:"source"`
+	CheckedBy        pgtype.UUID `json:"checked_by"`
+	AllowlistVersion *string     `json:"allowlist_version"`
 }
 
-// checked_by is NULL for a deploy's check.
+// checked_by is NULL but for Check now.
+// findings_at is checked_at as this release wrote it: a release before
+// 0093 rewrites checked_at and not the findings, which then read as not
+// checked (the version is read only while the two match).
 func (q *Queries) UpsertPolicyCheck(ctx context.Context, arg UpsertPolicyCheckParams) error {
 	_, err := q.db.Exec(ctx, upsertPolicyCheck,
 		arg.ServiceID,
 		arg.CommitSha,
 		arg.Violations,
 		arg.Unreviewed,
+		arg.Source,
 		arg.CheckedBy,
+		arg.AllowlistVersion,
 	)
 	return err
 }

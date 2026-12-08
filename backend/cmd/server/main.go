@@ -894,6 +894,8 @@ func main() {
 		WithAppNetworks(composespec.AppNetworkPolicy{Isolated: isolated, Legacy: legacyNetworkNames(cfg.TraefikNetwork)}).
 		WithHashKey(hashKey)
 	serviceSvc.WithPolicyChecker(deployPolicySvc)
+	// A stored compose file's findings are recorded when its variables change.
+	envvarSvc.WithStacks(deployPolicySvc)
 	// Host shells (service exec on @server, server exec, PTY) are operator-only.
 	serviceSvc.WithOperatorChecker(instanceSvc)
 	serverSvc.WithOperatorChecker(instanceSvc)
@@ -1062,6 +1064,7 @@ func main() {
 	codeSvc.WithPreviews(previewRemovals{previewSvc})
 	deploymentSvc.WithPreviews(previewEvictor{previewSvc}, panelLedger{local: localOrchestrator, services: serviceRepo}, serviceSvc)
 	inboxSvc.WithPreviews(previewApprovals{previewSvc})
+	inboxSvc.WithComposeReview(deployPolicySvc)
 	previewHandler := preview.NewHandler(previewSvc, projectSvc, environmentSvc, logger.Named("preview.handler"))
 	gitHTTP := code.NewGitHTTP(codeSvc, apiKeySvc, logger.Named("code.http"))
 
@@ -1157,6 +1160,9 @@ func main() {
 	followHandedOff := deploymentSvc.FollowHandedOff(recoverCtx)
 	go followHandedOff()
 	go serverSvc.SyncDesired(recoverCtx)
+	// Compose files stored in Toft that this release's allowlist hasn't
+	// checked are, once; it ends with them or with recoverCtx.
+	go deployPolicySvc.RecordStale(recoverCtx)
 	go func() {
 		deploymentSvc.ReconcileAfterRestart(recoverCtx, interrupted)
 		// App networks after recovery (isolated only): the control-plane

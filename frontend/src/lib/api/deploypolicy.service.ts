@@ -50,7 +50,16 @@ export interface DeployCheck {
     commit_sha: string;
     checked_at: string;
     violations: PolicyViolation[];
+    /** deploy, or check (Check now). */
+    source: "deploy" | "check";
+    /** Null for a deploy's, or once that account is deleted. */
+    checked_by: string | null;
+    checked_by_name: string;
 }
+
+export type UnreviewedFinding = components["schemas"]["UnreviewedFinding"];
+export type ComposeKeyGrant = components["schemas"]["ComposeKeyGrant"];
+export type ComposeCheckRun = components["schemas"]["ComposeCheckRun"];
 
 export interface PolicyRule {
     rule: string;
@@ -102,6 +111,12 @@ export interface ServiceDeployPolicy {
     last_deploy_check: DeployCheck | null;
     /** Names the values a grant approves now; the grant sends it back. */
     values_digest: string;
+    /** What the compose allowlist hasn't reviewed, from the last check, each with the project's grant. */
+    unreviewed: UnreviewedFinding[];
+    /** This release's allowlist hasn't checked the stack (Check now clears it for one from a repository). */
+    not_checked: boolean;
+    /** Check now running, failed or refused; null otherwise. */
+    compose_check: ComposeCheckRun | null;
 }
 
 export interface DeployPolicyReportEntry {
@@ -130,6 +145,10 @@ export interface DeployPolicyReportEntry {
     /** As in DeployPolicyException; null without one too. */
     allowed_values: PinnedValue[] | null;
     last_deploy_check: DeployCheck | null;
+    /** Compose keys outside the defaults, each with the grant that allows it or null. */
+    unreviewed: UnreviewedFinding[];
+    /** A compose stack this release's allowlist hasn't checked yet. */
+    not_checked: boolean;
 }
 
 export interface DeployPolicyReport {
@@ -169,6 +188,30 @@ export const deployPolicyService = {
             method: "DELETE",
             headers: reauthHeader(),
             body: JSON.stringify({ reason: reason ?? "" }),
+        }),
+
+    /** Owners, developers and instance operators: reads the compose file from its repository and checks it. 202. */
+    checkCompose: (serviceId: string) =>
+        fetchAPI<ComposeCheckRun>(`/api/v1/services/${serviceId}/deploy-policy/check`, { method: "POST" }),
+
+    /** The compose keys a project may use at an allowed value. */
+    listKeyGrants: (projectId: string) =>
+        fetchAPI<ComposeKeyGrant[]>(`/api/v1/projects/${projectId}/compose-key-grants?limit=200`),
+
+    /** Instance operators only, with the password confirmed: allows the project the value a service has at field. */
+    grantKey: (projectId: string, input: components["schemas"]["GrantComposeKeyInput"]) =>
+        fetchAPI<ComposeKeyGrant>(`/api/v1/projects/${projectId}/compose-key-grants`, {
+            method: "POST",
+            headers: reauthHeader(),
+            body: JSON.stringify(input),
+        }),
+
+    /** Instance operators only, with the password confirmed. */
+    revokeKeyGrant: (projectId: string, grantId: string) =>
+        fetchAPI<void>(`/api/v1/projects/${projectId}/compose-key-grants/${grantId}`, {
+            method: "DELETE",
+            headers: reauthHeader(),
+            body: JSON.stringify({ reason: "" }),
         }),
 
     /** Instance operators only: every service on the instance that violates the policy. */

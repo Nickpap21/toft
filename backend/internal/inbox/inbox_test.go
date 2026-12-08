@@ -19,6 +19,7 @@ import (
 	"github.com/Nickpap21/toft/backend/internal/agent"
 	"github.com/Nickpap21/toft/backend/internal/alert"
 	"github.com/Nickpap21/toft/backend/internal/apispec"
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	"github.com/Nickpap21/toft/backend/internal/instance"
 	"github.com/Nickpap21/toft/backend/pkg/broker"
 	"github.com/gin-gonic/gin"
@@ -352,6 +353,9 @@ func TestInboxAPI(t *testing.T) {
 		repo.notes = append(repo.notes, Notification{UserID: "ann", OrgID: "o1", Kind: "issue_comment", ProjectID: &p1, IssueID: &p1,
 			Detail: map[string]any{"excerpt": "hi"}, CreatedAt: now.Add(time.Duration(i) * time.Minute)})
 	}
+	var scopes []string
+	svc.WithComposeReview(fakeCompose{mode: deploypolicy.ModeEnforce, scopes: &scopes, stacks: []deploypolicy.ComposeStack{{ServiceID: "s3", Service: "web",
+		ProjectID: "p1", Project: "storefront", Environment: "production", OrgID: "o1", Org: "Founders", FromRepository: true, Keys: []string{"ports"}}}})
 	router := func(user, role string) http.Handler {
 		r := gin.New()
 		NewHandler(svc, zap.NewNop()).RegisterRoutes(r.Group("/api/v1", func(c *gin.Context) {
@@ -393,7 +397,7 @@ func TestInboxAPI(t *testing.T) {
 	}
 
 	_, out := call(ann, "GET", "/api/v1/inbox/needs-you", nil)
-	if got := kinds(out); !slices.Equal(got, []string{"deploy_failed", "alert", "assigned", "due", "stale_page"}) {
+	if got := kinds(out); !slices.Equal(got, []string{"deploy_failed", "compose_unreviewed", "alert", "assigned", "due", "stale_page"}) {
 		t.Errorf("a developer's: %v", got)
 	}
 	_, out = call(viewer, "GET", "/api/v1/inbox/needs-you", nil)
@@ -419,10 +423,10 @@ func TestInboxAPI(t *testing.T) {
 		t.Errorf("Done: %v", kinds(out))
 	}
 	_, out = call(ann, "GET", "/api/v1/inbox/counts", nil)
-	if c := out["data"].(map[string]any); c["needs_you"].(float64) != 4 || c["unread"].(float64) != 2 || c["my_issues"].(float64) != 7 {
+	if c := out["data"].(map[string]any); c["needs_you"].(float64) != 5 || c["unread"].(float64) != 2 || c["my_issues"].(float64) != 7 {
 		t.Errorf("counts: %v", c)
 	}
-	if code, out := call(ann, "GET", "/api/v1/inbox/needs-you?done=any", nil); code != 200 || len(kinds(out)) != 5 || !slices.Contains(kinds(out), "deploy_failed") {
+	if code, out := call(ann, "GET", "/api/v1/inbox/needs-you?done=any", nil); code != 200 || len(kinds(out)) != 6 || !slices.Contains(kinds(out), "deploy_failed") {
 		t.Errorf("done=any: %d %v", code, out)
 	}
 	call(ann, "POST", "/api/v1/inbox/undone", map[string]any{"keys": []string{"deploy:d1"}})
@@ -946,3 +950,127 @@ volumes:
   content:
   db:
 `
+
+type fakeCompose struct {
+	mode   deploypolicy.Mode
+	stacks []deploypolicy.ComposeStack
+	scopes *[]string
+}
+
+func (f fakeCompose) NeedsReview(_ context.Context, orgID string) ([]deploypolicy.ComposeStack, time.Time, error) {
+	*f.scopes = append(*f.scopes, orgID)
+	out := []deploypolicy.ComposeStack{}
+	for _, st := range f.stacks {
+		if orgID == "" || st.OrgID == orgID {
+			out = append(out, st)
+		}
+	}
+	return out, time.Time{}, nil
+}
+
+func (f fakeCompose) Mode() deploypolicy.Mode { return f.mode }
+
+// The compose stacks the allowlist hasn't reviewed are one item: an
+// operator's lists every workspace's, the active one first; an owner's or
+// developer's their workspace's; a viewer gets none. Its words follow the
+// instance's mode, and it snoozes.
+func TestNeedsYouComposeUnreviewed(t *testing.T) {
+	stacks := []deploypolicy.ComposeStack{{ServiceID: "s2", OrgID: "o2", Keys: []string{"ports"}}, {ServiceID: "s1", OrgID: "o1", NotChecked: true, Keys: []string{}}}
+	for _, c := range []struct {
+		user, role string
+		mode       deploypolicy.Mode
+		scope      string
+		ids        []string
+		detail     string
+	}{
+		{"op", "viewer", deploypolicy.ModeEnforce, "", []string{"s1", "s2"}, "or you allow it for the project"},
+		{"ann", "developer", deploypolicy.ModeEnforce, "o1", []string{"s1"}, "or an instance operator allows it"},
+		{"ann", "owner", deploypolicy.ModeWarn, "o1", []string{"s1"}, "won’t refuse them"},
+		{"ann", "viewer", deploypolicy.ModeEnforce, "", nil, ""},
+	} {
+		var scopes []string
+		svc := NewService(newFake(), fakePages{}, fakeInstance{}, nil, zap.NewNop())
+		svc.WithComposeReview(fakeCompose{mode: c.mode, stacks: stacks, scopes: &scopes})
+		items, err := svc.NeedsYou(context.Background(), "o1", c.user, c.role, MarksOpen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var item *Item
+		for i := range items {
+			if items[i].Kind == "compose_unreviewed" {
+				item = &items[i]
+			}
+		}
+		if c.ids == nil {
+			if item != nil || len(scopes) != 0 {
+				t.Errorf("%s %s: got an item or a query (%v)", c.user, c.role, scopes)
+			}
+			continue
+		}
+		if item == nil {
+			t.Fatalf("%s %s: no item", c.user, c.role)
+		}
+		var ids []string
+		for _, st := range item.Stacks {
+			ids = append(ids, st.ServiceID)
+		}
+		if !slices.Equal(scopes, []string{c.scope}) || !slices.Equal(ids, c.ids) {
+			t.Errorf("%s %s: scope %v stacks %v, want %q %v", c.user, c.role, scopes, ids, c.scope, c.ids)
+		}
+		if !strings.Contains(item.Detail, c.detail) || item.PolicyMode != string(c.mode) || !item.Snoozes || item.Severity != "warning" {
+			t.Errorf("%s %s: %+v", c.user, c.role, item)
+		}
+		if c.mode == deploypolicy.ModeWarn && strings.Contains(item.Detail, "refused") {
+			t.Errorf("warn mode says refused: %q", item.Detail)
+		}
+	}
+
+	// Marks are per user: done in o1 leaves o2's list, and a stack o1 adds
+	// brings o1's back.
+	repo := newFake()
+	var seen []string
+	svc := NewService(repo, fakePages{}, fakeInstance{}, nil, zap.NewNop())
+	compose := func(stacks []deploypolicy.ComposeStack) []string {
+		t.Helper()
+		svc.WithComposeReview(fakeCompose{mode: deploypolicy.ModeEnforce, stacks: stacks, scopes: &seen})
+		var keys []string
+		for _, org := range []string{"o1", "o2"} {
+			items, err := svc.NeedsYou(context.Background(), org, "ann", "developer", MarksOpen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := ""
+			for _, it := range items {
+				if it.Kind == "compose_unreviewed" {
+					key = it.Key
+				}
+			}
+			keys = append(keys, key)
+		}
+		return keys
+	}
+	keys := compose(stacks)
+	if keys[0] == "" || keys[1] == "" || keys[0] == keys[1] {
+		t.Fatalf("keys per workspace: %q", keys)
+	}
+	repo.done["ann"] = map[string]time.Time{keys[0]: time.Now()}
+	if got := compose(stacks); got[0] != "" || got[1] != keys[1] {
+		t.Errorf("after marking o1's done: %q", got)
+	}
+	if got := compose(append(slices.Clone(stacks), deploypolicy.ComposeStack{ServiceID: "s3", OrgID: "o1", Keys: []string{"dns"}})); got[0] == "" {
+		t.Error("a new stack in o1 didn't bring its item back")
+	}
+
+	var scopes []string
+	svc = NewService(newFake(), fakePages{}, fakeInstance{}, nil, zap.NewNop())
+	svc.WithComposeReview(fakeCompose{mode: deploypolicy.ModeEnforce, scopes: &scopes})
+	items, err := svc.NeedsYou(context.Background(), "o1", "ann", "owner", MarksOpen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Kind == "compose_unreviewed" {
+			t.Error("an item without a stack")
+		}
+	}
+}

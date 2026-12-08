@@ -8,8 +8,23 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, Check } from "lucide-react";
-import { GRANT_EXCEPTION_WHY, REVOKE_EXCEPTION_WHY, useReauth } from "@/components/reauth";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Check,
+  CircleCheck,
+  CircleX,
+  GitCommitHorizontal,
+  Info,
+  Loader2,
+  RotateCcw,
+} from "lucide-react";
+import {
+  ALLOW_KEY_WHY,
+  GRANT_EXCEPTION_WHY,
+  REVOKE_EXCEPTION_WHY,
+  useReauth,
+} from "@/components/reauth";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -26,11 +41,19 @@ import {
   deployPolicyService,
   type PolicyViolation,
   type ServiceDeployPolicy,
+  type UnreviewedFinding,
 } from "@/lib/api/deploypolicy.service";
+import { projectQuery } from "@/lib/queries";
+import { ago } from "@/lib/time";
+import { useNow } from "@/components/servers/agent-card";
 import { cn, formatDateTime } from "@/lib/utils";
 
 export const deployPolicyQueryKey = (serviceId: string) =>
   ["deploy-policy", serviceId] as const;
+
+/** A project's compose key grants, read by its settings' card. */
+export const composeKeyGrantsQueryKey = (projectId: string) =>
+  ["compose-key-grants", projectId] as const;
 
 /** The service's deploy policy status, shared by this card and the settings
  *  tab's Domain routing card (which reads compose_services from it). */
@@ -40,25 +63,51 @@ export const deployPolicyQuery = (serviceId: string) =>
     queryFn: () => deployPolicyService.getForService(serviceId),
     staleTime: 15_000,
     retry: false,
+    // Check now runs in the background: follow it until it ends.
+    refetchInterval: (q) =>
+      q.state.data?.compose_check?.state === "checking" ? 2_000 : false,
   });
 
 /** The chip in the Deploy policy card's header. */
 export function policyChip(
   policy: ServiceDeployPolicy | undefined,
-): { text: string; tone: "running" | "pending" | "failed" | "neutral" } | null {
+): {
+  text: string;
+  tone: "running" | "building" | "pending" | "failed" | "neutral";
+} | null {
   if (!policy) return null;
+  const run = policy.compose_check?.state;
+  if (run === "checking") return { text: "Checking", tone: "building" };
+  if (run === "failed") return { text: "Check failed", tone: "failed" };
+  if (run === "refused") return { text: "Refused", tone: "failed" };
   if (pendingValues(policy).length > 0 && policy.violations.every((v) => v.state === "pending"))
     return { text: "Waiting for an operator", tone: "pending" };
   if (policy.violations.length > 0)
     return policy.mode === "warn"
       ? { text: "Would be refused", tone: "pending" }
       : { text: "Refused", tone: "failed" };
-  if (policy.compose_checked_at_deploy)
+  if (policy.not_checked)
+    return { text: policy.compose_checked_at_deploy ? "Not checked since the upgrade" : "Not checked yet", tone: "pending" };
+  const keys = notAllowed(policy).length;
+  if (keys > 0)
+    return policy.mode === "warn"
+      ? { text: `${keys} not reviewed`, tone: "pending" }
+      : { text: `${keys} refused from the next release`, tone: "pending" };
+  if (policy.compose_checked_at_deploy && !policy.last_deploy_check)
     return { text: "Checked at deploy", tone: "neutral" };
   if (policy.allowed.length > 0)
     return { text: "Passes with an exception", tone: "running" };
   return { text: "Passes", tone: "running" };
 }
+
+/** The compose allowlist's findings no grant of the project allows. */
+const notAllowed = (p: ServiceDeployPolicy) => p.unreviewed.filter((f) => !f.grant);
+
+/** A finding's key without its service or list positions: ports, build.cache_to. */
+export const shortKey = (f: { field: string; service?: string }) => {
+  const k = f.field.replace(/\[\d+\]/g, "");
+  return f.service ? k.replace(`services.${f.service}.`, "") : k;
+};
 
 /** Every violation the card knows of: the saved configuration's, and for a
  *  compose file from a repository what its last deploy found. */
@@ -89,23 +138,32 @@ const runs = (v: { service?: string; image?: string }) =>
 
 /**
  * The service's deploy policy status (D-19): what its saved configuration
- * would be refused for on the next deploy, its exception, and, for instance
- * operators, the dialog that grants or revokes one. The body of the Settings
- * tab's Deploy policy card.
+ * would be refused for on the next deploy, its exception, and the compose
+ * keys outside the allowlist's defaults with what the project allows. The
+ * body of the Settings tab's Deploy policy card; DeployPolicyActions is its
+ * head's buttons.
  */
 export function DeployPolicyBody({
   serviceId,
   name,
+  projectId,
+  compose,
 }: {
   serviceId: string;
   name: string;
+  projectId: string;
+  /** A docker-compose service: the compose keys apply to it. */
+  compose: boolean;
 }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
   const {
     data: policy,
     isLoading,
     isError,
   } = useQuery(deployPolicyQuery(serviceId));
+  const { data: project } = useQuery(projectQuery(projectId));
+  const projectName = project?.name ?? "the project";
+  const [allowing, setAllowing] = useState<UnreviewedFinding | null>(null);
+  const now = useNow(30_000);
   const current = policy ? pinnedRows(policy) : [];
   // Values the exception approved that the service no longer has, so a
   // replaced value shows what it replaced.
@@ -126,15 +184,14 @@ export function DeployPolicyBody({
   const legacy = policy?.exception != null && policy.exception.allowed_values === null;
   // A value in the table below isn't listed again with the violations.
   const refused = policy ? policy.violations.filter((v) => v.state !== "pending") : [];
+  const check = policy?.last_deploy_check;
+  const run = policy?.compose_check;
+  // The board's order: what can still be allowed, then allowed, then can't be.
+  const rank = (f: UnreviewedFinding) => (f.grant ? 1 : f.key ? 0 : 2);
+  const keys = [...(policy?.unreviewed ?? [])].sort((a, b) => rank(a) - rank(b));
 
   return (
     <div className="flex flex-col gap-3 text-[13px]">
-      <p className="leading-5 text-fg/85">
-        Every deploy is checked for settings that give a container power over
-        its server: privileged mode, added capabilities, devices, host
-        namespaces, the Docker socket, server folders, commands on the host and
-        reserved labels.
-      </p>
       {isLoading && <p className="text-muted">Checking…</p>}
       {isError && (
         <p role="alert" className="text-status-failed-fg">
@@ -143,64 +200,122 @@ export function DeployPolicyBody({
       )}
       {policy && (
         <>
-          <dl className="overflow-hidden rounded-lg border border-subtle">
-            {[
-              [
-                "Mode",
+          <div className="flex flex-col gap-2">
+            <p className="leading-5 text-fg">
+              Mode <span className="font-mono">{policy.mode}</span>:{" "}
+              {policy.mode === "warn"
+                ? "violations are logged and the deploy goes ahead."
+                : "a violation refuses the deploy."}{" "}
+              {policy.exception ? (
                 <>
-                  <span className="font-mono">{policy.mode}</span>:{" "}
-                  {policy.mode === "warn"
-                    ? "violations are logged, the deploy goes ahead"
-                    : "a deploy that breaks a rule is refused"}
-                </>,
-              ],
-              [
-                "Saved settings",
-                policy.compose_checked_at_deploy
-                  ? "The compose file comes from the repository, so it is checked at each deploy, after the clone."
-                  : pending > 0 && refused.length === 0
-                    ? `${pending === 1 ? "One value isn't" : `${pending} values aren't`} approved yet; everything else passes.`
-                    : refused.length === 0
-                    ? policy.allowed.length > 0
-                      ? "Pass every rule the exception doesn't allow."
-                      : "Pass every rule."
-                    : `Break ${refused.length} ${refused.length === 1 ? "rule" : "rules"}: see below.`,
-              ],
-              [
-                "Exception",
-                policy.exception ? (
-                  <>
-                    Allows{" "}
-                    <span className="font-mono">
-                      {policy.exception.allowed_rules.join(", ")}
-                    </span>
-                    , granted by{" "}
-                    {policy.exception.granted_by_name ||
-                      policy.exception.granted_by_email ||
-                      "an operator"}{" "}
-                    on{" "}
-                    <span className="font-mono">
-                      {policy.exception.updated_at.slice(0, 10)}
-                    </span>
-                    : {policy.exception.reason}
-                  </>
-                ) : (
-                  "None granted"
-                ),
-              ],
-            ].map(([k, v], i) => (
-              <div
-                key={k as string}
-                className={cn(
-                  "grid grid-cols-[120px_1fr] gap-3 px-3 py-2.5",
-                  i > 0 && "border-t border-subtle",
-                )}
-              >
-                <dt className="text-muted">{k}</dt>
-                <dd className="text-fg/85">{v}</dd>
-              </div>
-            ))}
-          </dl>
+                  Host-access exception for{" "}
+                  <span className="font-mono">
+                    {policy.exception.allowed_rules.join(", ")}
+                  </span>
+                  , granted by{" "}
+                  {policy.exception.granted_by_name ||
+                    policy.exception.granted_by_email ||
+                    "an operator"}{" "}
+                  on{" "}
+                  <span className="font-mono">
+                    {policy.exception.updated_at.slice(0, 10)}
+                  </span>
+                  : {policy.exception.reason}
+                </>
+              ) : (
+                "No host-access exception granted."
+              )}
+            </p>
+            <p className="text-xs leading-[18px] text-muted">
+              A host-access exception covers the older rules: privileged, host
+              mounts, capabilities, devices and the like.
+              {compose &&
+                " A compose key outside the defaults is allowed for the project on its own row below."}
+            </p>
+            {policy.compose_checked_at_deploy && (
+              <p className="flex items-start gap-2 leading-5 text-fg/85">
+                <GitCommitHorizontal
+                  className="mt-0.5 h-[15px] w-[15px] flex-none text-muted"
+                  aria-hidden="true"
+                />
+                <span>
+                  {check && (
+                    <>
+                      {check.source === "check"
+                        ? `Checked now by ${check.checked_by_name || "a deleted account"}`
+                        : "Deployed"}{" "}
+                      at{" "}
+                      <span className="font-mono text-xs">
+                        {check.commit_sha.slice(0, 7) || "an unknown commit"}
+                      </span>{" "}
+                      · {ago(check.checked_at, now)}.{" "}
+                    </>
+                  )}
+                  Each deploy and Check now reads the compose file from the
+                  repository.
+                </span>
+              </p>
+            )}
+          </div>
+
+          {run?.state === "checking" && (
+            <Strip tone="building" icon={<Loader2 className="motion-safe:animate-spin" />}>
+              <b className="font-semibold">Checking the branch at its head.</b>{" "}
+              Started {ago(run.started_at, now)}.{" "}
+              {keys.length > 0
+                ? "The findings below are from the check before; this card updates when it ends."
+                : "This card updates when it ends."}
+            </Strip>
+          )}
+          {run?.state === "failed" && (
+            <Strip tone="failed" icon={<CircleX />}>
+              <b className="font-semibold">
+                Check now failed {ago(run.started_at, now)}.
+              </b>{" "}
+              {run.error} Nothing was recorded
+              {check
+                ? `: the findings below are from the check ${ago(check.checked_at, now)}`
+                : ""}
+              .
+            </Strip>
+          )}
+          {run?.state === "refused" && (
+            <Strip tone="failed" icon={<CircleX />}>
+              <b className="font-semibold">Check now refused the compose file.</b>{" "}
+              A deploy of it is refused in either mode
+              {run.violations.length > 0 ? ":" : `: ${run.error}`}
+              {run.violations.length > 0 && (
+                <ul className="mt-2 flex flex-col gap-1 rounded-md border border-subtle bg-ground px-2.5 py-1.5 font-mono text-xs">
+                  {run.violations.map((v, i) => (
+                    <li key={`${v.field}-${i}`} className="break-all">
+                      {v.field}: {v.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Strip>
+          )}
+          {policy.not_checked && !run && (
+            <Strip tone="pending" icon={<AlertTriangle />}>
+              {policy.compose_checked_at_deploy ? (
+                <>
+                  <b className="font-semibold">Not checked since the upgrade.</b>{" "}
+                  {name}&apos;s compose file comes from its repository, which
+                  Toft reads only when it deploys or checks. This release
+                  hasn&apos;t read it yet, so it can&apos;t say whether the
+                  next release would refuse it. Check now fetches the branch at
+                  its head and checks it on the panel: nothing is built,
+                  deployed or started.
+                </>
+              ) : (
+                <>
+                  <b className="font-semibold">Not checked yet.</b> Toft
+                  checks a compose file stored in Toft when the panel starts,
+                  and each time it or its variables are saved.
+                </>
+              )}
+            </Strip>
+          )}
 
           {pending > 0 && policy.exception && (
             <p
@@ -329,31 +444,390 @@ export function DeployPolicyBody({
               </span>
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-3">
-            {policy.can_manage_exceptions && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDialogOpen(true)}
-              >
-                {!policy.exception
-                  ? "Grant exception…"
-                  : legacy
-                    ? "Grant it again…"
-                    : pending > 0
-                      ? "Approve the changed value…"
-                      : "Change or revoke the exception…"}
-              </Button>
-            )}
-            <span className="text-xs text-muted">
-              Shown to instance operators only. Grants and their reasons go to
-              the audit log.
-            </span>
-          </div>
+          {keys.length > 0 && (
+            <section
+              aria-labelledby={`keys-${serviceId}`}
+              className="-mx-4 -mb-4 mt-1 border-t border-subtle"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pb-1 pt-3">
+                <h3 id={`keys-${serviceId}`} className="text-[13px] font-semibold text-fg">
+                  Compose keys outside the defaults
+                </h3>
+                <span className="text-xs text-muted">
+                  {(run?.state === "checking" || run?.state === "failed") && check
+                    ? `From the check ${ago(check.checked_at, now)}`
+                    : notAllowed(policy).length === 0
+                      ? `Every key here is allowed for ${projectName}`
+                      : policy.mode === "warn"
+                        ? "Not reviewed: warn mode logs these, it won’t refuse them"
+                        : "Refused from the next release unless allowed"}
+                </span>
+              </div>
+              <ul>
+                {keys.map((f, i) => (
+                  <KeyRow
+                    key={`${f.field}-${i}`}
+                    finding={f}
+                    first={i === 0}
+                    mode={policy.mode}
+                    name={name}
+                    projectId={projectId}
+                    projectName={projectName}
+                    canAllow={policy.can_manage_exceptions}
+                    onAllow={() => setAllowing(f)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
 
-      {policy?.can_manage_exceptions && (
+      {policy?.can_manage_exceptions && allowing && (
+        <AllowKeyDialog
+          finding={allowing}
+          onClose={() => setAllowing(null)}
+          serviceId={serviceId}
+          name={name}
+          projectId={projectId}
+          projectName={projectName}
+          check={check ?? null}
+          mode={policy.mode}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A full-width notice in the card: a check running, failed or refused, or
+ *  a stack not checked yet. */
+function Strip({
+  tone,
+  icon,
+  children,
+}: {
+  tone: "building" | "failed" | "pending";
+  icon: React.ReactElement<{ className?: string }>;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "-mx-4 flex items-start gap-2.5 border-y border-subtle px-4 py-3 leading-5 text-fg",
+        tone === "building" && "bg-status-building-soft",
+        tone === "failed" && "bg-status-failed-soft",
+        tone === "pending" && "bg-status-pending-soft",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "mt-0.5 flex-none [&>svg]:h-[15px] [&>svg]:w-[15px]",
+          tone === "building" && "text-status-building-fg",
+          tone === "failed" && "text-status-failed-fg",
+          tone === "pending" && "text-status-pending-fg",
+        )}
+      >
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** One compose key outside the defaults: allowed for the project, refused
+ *  (or, in warn mode, logged) unless allowed, or one no operator can allow. */
+function KeyRow({
+  finding: f,
+  first,
+  mode,
+  name,
+  projectId,
+  projectName,
+  canAllow,
+  onAllow,
+}: {
+  finding: UnreviewedFinding;
+  first: boolean;
+  mode: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  canAllow: boolean;
+  onAllow: () => void;
+}) {
+  const g = f.grant;
+  const allowable = !g && !!f.key;
+  return (
+    <li
+      className={cn(
+        "flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3",
+        !first && "border-t border-subtle",
+      )}
+    >
+      {g ? (
+        <CircleCheck className="mt-0.5 h-[15px] w-[15px] flex-none text-status-running-fg" aria-hidden="true" />
+      ) : (
+        <AlertTriangle className="mt-0.5 h-[15px] w-[15px] flex-none text-status-pending-fg" aria-hidden="true" />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:basis-[320px]">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <code className="rounded border border-subtle bg-raised px-1.5 py-0.5 font-mono text-xs text-fg">
+            {shortKey(f)}
+          </code>
+          {f.service && (
+            <span className="text-muted">
+              in <span className="font-mono text-xs text-fg">services.{f.service}</span>
+            </span>
+          )}
+          <span
+            className={cn(
+              "text-xs font-medium",
+              g ? "text-status-running-fg" : "text-status-pending-fg",
+            )}
+          >
+            {g
+              ? `Allowed for ${projectName}`
+              : !f.key
+                ? "Can’t be allowed"
+                : mode === "warn"
+                  ? "Not reviewed: logged, not refused"
+                  : "Refused from the next release"}
+          </span>
+        </p>
+        {f.value && (
+          <code className="w-fit max-w-full whitespace-pre-wrap break-all rounded border border-subtle bg-ground px-2 py-1 font-mono text-xs text-fg">
+            {f.value}
+          </code>
+        )}
+        <p className="leading-5 text-fg/85">
+          {g
+            ? `Allowed for ${projectName} at this value by ${g.granted_by_name || g.granted_by_email || "a deleted account"} on ${g.created_at.slice(0, 10)}: “${g.reason}”`
+            : f.message}
+        </p>
+        {allowable && !canAllow && (
+          <p className="text-xs leading-[18px] text-muted">
+            An instance operator can allow it for {projectName} at this
+            value. Or remove the key from {name}&apos;s compose file.
+          </p>
+        )}
+      </div>
+      {(g || (allowable && canAllow)) && (
+      <div className="max-sm:w-full max-sm:pl-[27px]">
+      {g ? (
+        <Link
+          href={`/projects/${projectId}/settings#s-compose`}
+          className="text-[13px] text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          Project settings
+        </Link>
+      ) : (
+        allowable &&
+        canAllow && (
+          <Button variant="outline" size="sm" onClick={onAllow} className="h-auto min-h-8 whitespace-normal py-1.5 [overflow-wrap:anywhere] max-sm:w-full">
+            Allow for {projectName}…
+          </Button>
+        )
+      )}
+      </div>
+      )}
+    </li>
+  );
+}
+
+/** Allows the project the value a service has at a compose key (an instance
+ *  operator, with the password confirmed). */
+function AllowKeyDialog({
+  finding: f,
+  onClose,
+  serviceId,
+  name,
+  projectId,
+  projectName,
+  check,
+  mode,
+}: {
+  finding: UnreviewedFinding;
+  onClose: () => void;
+  serviceId: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  check: ServiceDeployPolicy["last_deploy_check"];
+  mode: string;
+}) {
+  const queryClient = useQueryClient();
+  const reauth = useReauth();
+  const [reason, setReason] = useState("");
+  const key = shortKey(f);
+  const allow = useMutation({
+    mutationFn: async () => {
+      if (!(await reauth(ALLOW_KEY_WHY))) throw new Cancelled();
+      return deployPolicyService.grantKey(projectId, {
+        service_id: serviceId,
+        field: f.field,
+        value: f.value ?? "",
+        reason: reason.trim(),
+      });
+    },
+    onSuccess: () => {
+      toast.success(`${key} allowed for ${projectName}`);
+      queryClient.invalidateQueries({ queryKey: deployPolicyQueryKey(serviceId) });
+      queryClient.invalidateQueries({ queryKey: composeKeyGrantsQueryKey(projectId) });
+      onClose();
+    },
+    onError: (err: Error) => {
+      if (err instanceof Cancelled) return;
+      toast.error(err.message || `Couldn’t allow ${key}`);
+      // values_changed: the card reads the value again.
+      if (err instanceof ApiError && err.status === 409)
+        queryClient.invalidateQueries({ queryKey: deployPolicyQueryKey(serviceId) });
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && !allow.isPending && onClose()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            Allow {key} for {projectName}
+          </DialogTitle>
+          <DialogDescription>
+            Every service of {projectName} whose{" "}
+            <span className="font-mono">{key}</span> is exactly this value
+            deploys without this finding, previews included. Any other value
+            {mode === "warn" ? " is logged again" : " is refused from the next release"}{" "}
+            until an operator allows it.
+          </DialogDescription>
+        </DialogHeader>
+        <dl className="overflow-hidden rounded-lg border border-subtle text-[13px]">
+          {(
+            [
+              [
+                "Value",
+                <code key="v" className="block w-fit max-w-full whitespace-pre-wrap break-all rounded border border-subtle bg-ground px-1.5 py-0.5 font-mono text-xs text-fg">
+                  {f.value}
+                </code>,
+              ],
+              [
+                "Found in",
+                check
+                  ? `${name}, at ${check.commit_sha.slice(0, 7) || "an unknown commit"}, checked ${formatDateTime(check.checked_at)}`
+                  : `${name}'s compose file, stored in Toft`,
+              ],
+              ["What it does", f.message],
+            ] as const
+          ).map(([k, v], i) => (
+            <div
+              key={k}
+              className={cn("grid grid-cols-[110px_1fr] gap-3 px-3 py-2.5", i > 0 && "border-t border-subtle")}
+            >
+              <dt className="text-muted">{k}</dt>
+              <dd className="min-w-0 text-fg">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-2 flex flex-col gap-1.5">
+          <label htmlFor="allow-key-reason" className="text-[13px] font-medium text-fg">
+            Reason
+          </label>
+          <Textarea
+            id="allow-key-reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={1000}
+            disabled={allow.isPending}
+            required
+            rows={3}
+            aria-describedby="allow-key-reason-help"
+          />
+          <p id="allow-key-reason-help" className="text-xs text-muted">
+            Required. It is kept with the grant and shown wherever the grant is.
+          </p>
+        </div>
+        <p className="flex items-start gap-2 rounded-lg border border-subtle px-3 py-2.5 text-xs leading-[18px] text-muted">
+          <Info className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden="true" />
+          Goes to the audit log with your reason. Toft asks for your password
+          next. Revoke it from {projectName}&apos;s settings.
+        </p>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={allow.isPending}>
+            Cancel
+          </Button>
+          <Button onClick={() => allow.mutate()} disabled={allow.isPending || !reason.trim()} className="h-auto min-h-8 whitespace-normal py-1.5 [overflow-wrap:anywhere]">
+            {allow.isPending ? "Allowing…" : `Allow for ${projectName}…`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * The Deploy policy card's head: Check now for a compose file from a
+ * repository (owners, developers and instance operators), and the
+ * host-access exception for instance operators.
+ */
+export function DeployPolicyActions({
+  serviceId,
+  name,
+  canCheck,
+}: {
+  serviceId: string;
+  name: string;
+  /** An owner or developer of the service's workspace. */
+  canCheck: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const { data: policy } = useQuery({
+    ...deployPolicyQuery(serviceId),
+    meta: { quietFailure: "the card's body reads the same query and says it failed" },
+  });
+  const checkNow = useMutation({
+    mutationFn: () => deployPolicyService.checkCompose(serviceId),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: deployPolicyQueryKey(serviceId) }),
+    onError: (err: Error) => {
+      // check_running: the card follows the one running.
+      if (err instanceof ApiError && (err.body as { data?: { code?: string } } | null)?.data?.code === "check_running") return;
+      toast.error(err.message || "Couldn’t start the check");
+    },
+  });
+  if (!policy) return null;
+  const run = policy.compose_check?.state;
+  const checking = run === "checking" || checkNow.isPending;
+  const legacy = policy.exception != null && policy.exception.allowed_values === null;
+  const pending = pendingValues(policy).length;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {policy.compose_checked_at_deploy && (canCheck || policy.can_manage_exceptions) && (
+        <Button
+          variant={policy.not_checked && !run ? "default" : "outline"}
+          size="sm"
+          disabled={checking}
+          onClick={() => checkNow.mutate()}
+        >
+          {checking ? (
+            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          {checking ? "Checking…" : run ? "Check again" : "Check now"}
+        </Button>
+      )}
+      {policy.can_manage_exceptions && (
+        <Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>
+          {!policy.exception
+            ? "Host-access exception…"
+            : legacy
+              ? "Grant it again…"
+              : pending > 0
+                ? "Approve the changed value…"
+                : "Change or revoke the exception…"}
+        </Button>
+      )}
+      {policy.can_manage_exceptions && (
         <ExceptionDialog
           key={String(dialogOpen)}
           open={dialogOpen}

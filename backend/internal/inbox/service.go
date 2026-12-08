@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"hash/fnv"
 	"maps"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/Nickpap21/toft/backend/internal/agent"
 	"github.com/Nickpap21/toft/backend/internal/catalog"
 	"github.com/Nickpap21/toft/backend/internal/composespec"
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	"github.com/Nickpap21/toft/backend/internal/gitstore"
 	"github.com/Nickpap21/toft/backend/internal/instance"
 	"github.com/Nickpap21/toft/backend/internal/resources"
@@ -56,6 +58,7 @@ type Service struct {
 	instance Instance
 	previews Previews
 	agents   AgentApprovals
+	compose  ComposeReview
 	pub      Publisher
 	log      *zap.Logger
 	every    time.Duration
@@ -86,6 +89,17 @@ type AgentApprovals interface {
 
 // WithAgentApprovals puts agents' requests waiting for a person in Needs you.
 func (s *Service) WithAgentApprovals(a AgentApprovals) { s.agents = a }
+
+// ComposeReview lists the compose stacks with a key or value the allowlist
+// hasn't reviewed and no grant allows, or that this release hasn't checked.
+// Satisfied by *deploypolicy.Service.
+type ComposeReview interface {
+	NeedsReview(ctx context.Context, orgID string) ([]deploypolicy.ComposeStack, time.Time, error)
+	Mode() deploypolicy.Mode
+}
+
+// WithComposeReview puts those stacks in Needs you, as one item.
+func (s *Service) WithComposeReview(c ComposeReview) { s.compose = c }
 
 // WithPreviews puts previews waiting for approval in Needs you.
 func (s *Service) WithPreviews(p Previews) { s.previews = p }
@@ -184,6 +198,17 @@ func (s *Service) NeedsYou(ctx context.Context, orgID, userID, role string, whic
 				ServiceID: sid, ApprovalID: w.ID, ExpiresAt: &exp})
 		}
 	}
+	if s.compose != nil && (member || operator) {
+		scope := orgID // an operator's is every workspace's
+		if operator {
+			scope = ""
+		}
+		stacks, at, err := s.compose.NeedsReview(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, composeUnreviewed(stacks, at, orgID, s.compose.Mode(), operator)...)
+	}
 	assigned, err := s.repo.AssignedUrgent(ctx, orgID, userID)
 	if err != nil {
 		return nil, err
@@ -257,6 +282,55 @@ func (s *Service) NeedsYou(ctx context.Context, orgID, userID, role string, whic
 		return out[i].At.After(out[j].At)
 	})
 	return out, nil
+}
+
+// composeUnreviewed is the compose stacks as one item, orgID's first; none
+// without a stack. Its words follow the instance's mode: warn mode never
+// refuses them.
+func composeUnreviewed(stacks []deploypolicy.ComposeStack, at time.Time, orgID string, mode deploypolicy.Mode, operator bool) []Item {
+	if len(stacks) == 0 {
+		return nil
+	}
+	own := make([]deploypolicy.ComposeStack, 0, len(stacks))
+	var others []deploypolicy.ComposeStack
+	for _, st := range stacks {
+		if st.OrgID == orgID {
+			own = append(own, st)
+		} else {
+			others = append(others, st)
+		}
+	}
+	title := strconv.Itoa(len(stacks)) + " stacks"
+	if len(stacks) == 1 {
+		title = "1 stack"
+	}
+	who := "an instance operator allows"
+	if operator {
+		who = "you allow"
+	}
+	detail := "Toft deploys them with a warning in this release. From the next release each deploy is refused, until its author removes the key or " + who + " it for the project."
+	if mode == deploypolicy.ModeWarn {
+		detail = "Warn mode logs these and won’t refuse them. Each can be allowed for its project, or removed by its author."
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	// Marks are per user, so the key names the list it stands for: the
+	// workspace (an operator's spans the instance) and its stacks. Another
+	// workspace's list, or a new stack, comes back.
+	scope := orgID
+	if operator {
+		scope = "instance"
+	}
+	ids := make([]string, 0, len(stacks))
+	for _, st := range stacks {
+		ids = append(ids, st.ServiceID)
+	}
+	slices.Sort(ids)
+	h := fnv.New64a()
+	h.Write([]byte(strings.Join(ids, ",")))
+	return []Item{{Key: "compose_unreviewed:" + scope + ":" + strconv.FormatUint(h.Sum64(), 36), Kind: "compose_unreviewed", Category: "deploys", Title: title, Detail: detail, At: at,
+		Stacks: append(own, others...), PolicyMode: string(mode)}}
 }
 
 // upgradeFailed is the panel's last upgrade when it rolled back or stopped:

@@ -112,13 +112,13 @@ func (*checksRepo) ListServiceKeyGrants(context.Context, string) ([]deploypolicy
 	return nil, nil
 }
 
-func (r *checksRepo) SaveLastCheck(_ context.Context, id, sha, by string, values []deploypolicy.PinnedValue, unreviewed []deploypolicy.UnreviewedFinding) error {
+func (r *checksRepo) SaveLastCheck(_ context.Context, id string, c *deploypolicy.LastCheck) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.saveErr != nil {
 		return r.saveErr
 	}
-	r.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, CheckedBy: by, Values: values, Unreviewed: unreviewed}
+	r.checks[id] = c
 	return nil
 }
 

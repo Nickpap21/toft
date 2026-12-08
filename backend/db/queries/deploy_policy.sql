@@ -91,25 +91,72 @@ WHERE e.service_id = sqlc.arg(service_id)
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(e.allowed_values) AS x(v) WHERE x.v->>'fingerprint' = ANY(sqlc.arg(old_fps)::text[]));
 
 -- name: GetPolicyCheck :one
--- The last check of a service's compose file from a repository: a deploy's,
--- or Check now's.
+-- The last check of a service's compose file: a deploy's or Check now's
+-- for one from a repository, a save's for one stored in Toft.
 SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
-       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 WHERE c.service_id = $1;
 
 -- name: UpsertPolicyCheck :exec
--- checked_by is NULL for a deploy's check.
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by)
-VALUES ($1, $2, NOW(), $3, $4, CASE WHEN sqlc.narg(checked_by)::uuid IS NULL THEN 'deploy' ELSE 'check' END, sqlc.narg(checked_by)::uuid)
+-- checked_by is NULL but for Check now.
+-- findings_at is checked_at as this release wrote it: a release before
+-- 0093 rewrites checked_at and not the findings, which then read as not
+-- checked (the version is read only while the two match).
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version, findings_at)
+VALUES ($1, $2, NOW(), $3, $4, sqlc.arg(source), sqlc.narg(checked_by)::uuid, sqlc.arg(allowlist_version), NOW())
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
-    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by;
+    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by,
+    allowlist_version = EXCLUDED.allowlist_version, findings_at = EXCLUDED.findings_at;
 
 -- name: ListPolicyChecks :many
 SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
-       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by;
+
+-- name: ListInlineStacksToRecord :many
+-- Compose stacks stored in Toft whose findings to record: those of an
+-- environment (its variables changed), or every one whose row is missing,
+-- from another allowlist or left from a repository (the panel's start).
+-- Preview copies included: each deploys its own copy of the file.
+SELECT s.id::text AS id
+FROM services s
+LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
+WHERE s.source_type = 'docker-compose' AND s.compose_repo_url = '' AND s.repository_id IS NULL
+  AND (sqlc.narg(environment_id)::uuid IS NULL OR s.environment_id = sqlc.narg(environment_id)::uuid)
+  AND (NOT sqlc.arg(only_stale)::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM sqlc.arg(allowlist_version)::text OR c.findings_at IS DISTINCT FROM c.checked_at)
+ORDER BY s.id;
+
+-- name: ListReviewStacks :many
+-- Needs you's compose stacks: every compose service of the workspace (of
+-- the instance when org_id is NULL) but preview copies, with its check
+-- row's findings, allowlist version and source. unreviewed is NULL without
+-- a row.
+SELECT s.id::text AS id, s.name, (s.compose_repo_url <> '' OR s.repository_id IS NOT NULL)::bool AS from_repository,
+       COALESCE(p.id::text, '')::text AS project_id, COALESCE(p.name, '')::text AS project_name,
+       COALESCE(e.name, '')::text AS environment_name,
+       COALESCE(o.id::text, '')::text AS org_id, COALESCE(o.name, '')::text AS org_name,
+       c.unreviewed, COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version, c.checked_at,
+       COALESCE(c.source, '')::text AS source
+FROM services s
+LEFT JOIN environments e ON e.id = s.environment_id
+LEFT JOIN projects p ON p.id = COALESCE(e.project_id, s.project_id)
+LEFT JOIN organizations o ON o.id = CASE WHEN s.scope = 'org' THEN s.scoped_org_id ELSE p.org_id END
+LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
+WHERE s.source_type = 'docker-compose' AND s.preview_of IS NULL
+  AND (sqlc.narg(org_id)::uuid IS NULL OR o.id = sqlc.narg(org_id)::uuid)
+ORDER BY o.name, p.name NULLS LAST, s.name;
+
+-- name: ListReviewGrants :many
+-- The compose key grants Needs you matches the stacks' findings against:
+-- the workspace's projects' (the instance's when org_id is NULL).
+SELECT g.project_id::text AS project_id, g.key, g.fingerprint
+FROM compose_key_grants g
+JOIN projects p ON p.id = g.project_id
+WHERE sqlc.narg(org_id)::uuid IS NULL OR p.org_id = sqlc.narg(org_id)::uuid;
 
 -- name: ListServiceComposeKeyGrants :many
 -- The grants of the project a service belongs to (a preview's copy is in

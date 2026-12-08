@@ -38,13 +38,23 @@ type Repository interface {
 	// serviceID means every service.
 	ListConfigFilePaths(ctx context.Context, serviceID string) (map[string][]string, error)
 
-	// GetLastCheck returns the last deploy-time check of a compose file
-	// from a repository, or ErrNotFound; ListLastChecks every one, keyed by
-	// service ID; SaveLastCheck replaces it.
+	// GetLastCheck returns a compose stack's last check, or ErrNotFound;
+	// ListLastChecks every one, keyed by service ID; SaveLastCheck replaces
+	// it (all of c but CheckedAt, now, and CheckedByName).
 	GetLastCheck(ctx context.Context, serviceID string) (*LastCheck, error)
 	ListLastChecks(ctx context.Context) (map[string]*LastCheck, error)
-	// checkedBy is who ran Check now, "" for a deploy's check.
-	SaveLastCheck(ctx context.Context, serviceID, commitSHA, checkedBy string, values []PinnedValue, unreviewed []UnreviewedFinding) error
+	SaveLastCheck(ctx context.Context, serviceID string, c *LastCheck) error
+	// ListInlineStacks returns the IDs of the compose stacks stored in
+	// Toft: an environment's ("" for every one), and with staleFor set only
+	// those whose row is missing, left from a repository, or of another
+	// allowlist version.
+	ListInlineStacks(ctx context.Context, environmentID, staleFor string) ([]string, error)
+	// ListReviewStacks returns a workspace's compose stacks ("" for every
+	// workspace's), preview copies left out, each with its last check (nil
+	// without one); ListReviewGrants their projects' compose key grants,
+	// keyed by project ID, with Key and Fingerprint only.
+	ListReviewStacks(ctx context.Context, orgID string) ([]ReviewStack, error)
+	ListReviewGrants(ctx context.Context, orgID string) (map[string][]KeyGrant, error)
 
 	// ListServiceKeyGrants returns the compose key grants of a service's
 	// project; ListProjectKeyGrants a project's, newest first, limit
