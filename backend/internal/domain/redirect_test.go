@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -216,4 +217,41 @@ func TestRedirectLockSeesConcurrentInsert(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("SetRedirect still waits after the other change committed")
 	}
+}
+
+// The database refuses a chain whatever the application checked (0090): a
+// redirect to a name that redirects, and a redirect set on a name others
+// redirect to.
+func TestTheDatabaseRefusesAChain(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	var apex, www, other string
+	require.NoError(t, db.QueryRow(ctx, `WITH u AS (INSERT INTO users (email, name, password_hash) VALUES ('dev@toft.test', 'Dev', 'x') RETURNING id),
+		p AS (INSERT INTO projects (user_id, name) SELECT id, 'Shop' FROM u RETURNING id),
+		e AS (INSERT INTO environments (project_id, name) SELECT id, 'production' FROM p RETURNING id),
+		s AS (INSERT INTO services (environment_id, name, type, source_type, port) SELECT id, 'web', 'web', 'docker-image', 80 FROM e RETURNING id),
+		d AS (INSERT INTO domains (service_id, hostname) SELECT id, h FROM s, (VALUES ('shop.example.com'), ('www.shop.example.com'), ('b.example.com')) v(h) RETURNING id, hostname)
+		SELECT (SELECT id::text FROM d WHERE hostname = 'shop.example.com'), (SELECT id::text FROM d WHERE hostname = 'www.shop.example.com'), (SELECT id::text FROM d WHERE hostname = 'b.example.com')`).Scan(&apex, &www, &other))
+	redirect := func(id, to string) error {
+		_, err := db.Exec(ctx, `UPDATE domains SET redirect_to = $2 WHERE id = $1`, id, to)
+		return err
+	}
+	refused := func(err error) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "23503", pgErr.Code)
+		assert.Equal(t, "domains_redirect_to_fkey", pgErr.ConstraintName)
+	}
+	require.NoError(t, redirect(www, apex))
+
+	refused(redirect(other, www)) // to a name that redirects
+	_, err := db.Exec(ctx, `INSERT INTO domains (service_id, hostname, redirect_to) SELECT service_id, 'c.example.com', id FROM domains WHERE id = $1`, www)
+	refused(err)
+	refused(redirect(apex, other)) // a name others redirect to
+
+	// Once www serves again, the apex may redirect.
+	_, err = db.Exec(ctx, `UPDATE domains SET redirect_to = NULL WHERE id = $1`, www)
+	require.NoError(t, err)
+	require.NoError(t, redirect(apex, other))
 }

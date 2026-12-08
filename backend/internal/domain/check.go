@@ -56,8 +56,9 @@ type Prober interface {
 	// whether it verifies for that name against the system's roots.
 	Certificate(ctx context.Context, address, serverName string) (*x509.Certificate, bool, error)
 	// Redirect is the status and Location address:443 answers a GET of
-	// https://host/ with, redirects not followed.
-	Redirect(ctx context.Context, address, host string) (status int, location string, err error)
+	// https://host/ with, redirects not followed. With verify, only over
+	// a certificate that is valid for host.
+	Redirect(ctx context.Context, address, host string, verify bool) (status int, location string, err error)
 }
 
 // DNS states.
@@ -274,7 +275,9 @@ func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed
 		return res
 	}
 	if target != "" {
-		status, location, err := c.probe.Redirect(ctx, address, d.Hostname)
+		// Before a certificate has been seen for the name the server
+		// presents its default one, and the redirect is still worth reading.
+		status, location, err := c.probe.Redirect(ctx, address, d.Hostname, d.CertificateAt != nil)
 		res.Redirect = RedirectUnknown
 		if err == nil {
 			res.Redirect = redirectAnswer(status, location, target)
@@ -359,7 +362,7 @@ func (NetProber) LookupHost(ctx context.Context, host string) ([]string, error) 
 	return net.DefaultResolver.LookupHost(ctx, host)
 }
 
-func (NetProber) Redirect(ctx context.Context, address, host string) (int, string, error) {
+func (NetProber) Redirect(ctx context.Context, address, host string, verify bool) (int, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	client := &http.Client{
@@ -368,8 +371,9 @@ func (NetProber) Redirect(ctx context.Context, address, host string) (int, strin
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(address, "443"))
 			},
-			// The certificate is the certificate check's finding, not this one's.
-			TLSClientConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: true}, //nolint:gosec // only the redirect is read
+			// Unverified, only the status and Location are read, from the
+			// service's own server, and nothing is sent but the GET.
+			TLSClientConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: !verify}, //nolint:gosec // see above
 			DisableKeepAlives: true,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

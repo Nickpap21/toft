@@ -83,6 +83,7 @@ type fakeProbe struct {
 	redirects map[string]string
 	mu        sync.Mutex
 	dials     []string
+	verified  map[string]bool // whether each name's redirect was asked with its certificate checked
 }
 
 func (p *fakeProbe) LookupHost(_ context.Context, host string) ([]string, error) {
@@ -106,9 +107,13 @@ func (p *fakeProbe) Certificate(_ context.Context, address, name string) (*x509.
 	return nil, false, nil
 }
 
-func (p *fakeProbe) Redirect(_ context.Context, address, host string) (int, string, error) {
+func (p *fakeProbe) Redirect(_ context.Context, address, host string, verify bool) (int, string, error) {
 	p.mu.Lock()
 	p.dials = append(p.dials, address)
+	if p.verified == nil {
+		p.verified = map[string]bool{}
+	}
+	p.verified[host] = verify
 	p.mu.Unlock()
 	if loc, ok := p.redirects[host]; ok {
 		return http.StatusPermanentRedirect, loc, nil
@@ -199,7 +204,7 @@ func TestCheckerRedirects(t *testing.T) {
 	apex := "d1"
 	repo := &memRepo{domains: []Domain{
 		{ID: "d1", ServiceID: "s1", Hostname: "example.com"},
-		{ID: "d2", ServiceID: "s1", Hostname: "www.example.com", RedirectTo: &apex},
+		{ID: "d2", ServiceID: "s1", Hostname: "www.example.com", RedirectTo: &apex, CertificateAt: &time.Time{}},
 		{ID: "d3", ServiceID: "s1", Hostname: "old.example.com", RedirectTo: &apex},
 		{ID: "d4", ServiceID: "s1", Hostname: "new.example.com", RedirectTo: &apex},
 	}}
@@ -232,6 +237,9 @@ func TestCheckerRedirects(t *testing.T) {
 	for _, a := range probe.dials {
 		assert.Equal(t, "203.0.113.10", a, "asked at the service's own server only")
 	}
+
+	assert.True(t, probe.verified["www.example.com"], "a certificate was seen for it: the answer is read only over a valid one")
+	assert.False(t, probe.verified["old.example.com"], "no certificate yet: read over whatever the server presents")
 
 	assert.Equal(t, RedirectUnknown, check("")["www.example.com"].Redirect, "the server's address is unknown")
 	assert.Zero(t, check("")["www.example.com"].RedirectStatus, "nothing answered")

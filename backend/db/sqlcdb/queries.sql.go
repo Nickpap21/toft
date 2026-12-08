@@ -845,7 +845,7 @@ func (q *Queries) FetchDeploymentByID(ctx context.Context, id pgtype.UUID) (Depl
 }
 
 const fetchDomainByHostname = `-- name: FetchDomainByHostname :one
-SELECT id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent FROM domains WHERE hostname = $1 LIMIT 1
+SELECT id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves FROM domains WHERE hostname = $1 LIMIT 1
 `
 
 func (q *Queries) FetchDomainByHostname(ctx context.Context, hostname string) (Domain, error) {
@@ -864,6 +864,8 @@ func (q *Queries) FetchDomainByHostname(ctx context.Context, hostname string) (D
 		&i.CertificateAt,
 		&i.RedirectTo,
 		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
 	)
 	return i, err
 }
@@ -4142,7 +4144,7 @@ func (q *Queries) RevokeUserSessions(ctx context.Context, id pgtype.UUID) error 
 const saveNewDomain = `-- name: SaveNewDomain :one
 INSERT INTO domains (service_id, hostname, tls_enabled, created_by, redirect_to, redirect_permanent)
 VALUES ($1, $2, $3, $4, $5, COALESCE($6::boolean, TRUE))
-RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent
+RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves
 `
 
 type SaveNewDomainParams struct {
@@ -4177,6 +4179,8 @@ func (q *Queries) SaveNewDomain(ctx context.Context, arg SaveNewDomainParams) (D
 		&i.CertificateAt,
 		&i.RedirectTo,
 		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
 	)
 	return i, err
 }
@@ -4428,7 +4432,7 @@ const setDomainRedirect = `-- name: SetDomainRedirect :one
 UPDATE domains
 SET redirect_to = $1, redirect_permanent = COALESCE($2::boolean, redirect_permanent), updated_at = NOW()
 WHERE id = $3 AND service_id = $4
-RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent
+RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves
 `
 
 type SetDomainRedirectParams struct {
@@ -4460,6 +4464,8 @@ func (q *Queries) SetDomainRedirect(ctx context.Context, arg SetDomainRedirectPa
 		&i.CertificateAt,
 		&i.RedirectTo,
 		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
 	)
 	return i, err
 }

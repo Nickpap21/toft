@@ -318,6 +318,8 @@ type Domain struct {
 	CertificateAt     pgtype.Timestamptz `json:"certificate_at"`
 	RedirectTo        pgtype.UUID        `json:"redirect_to"`
 	RedirectPermanent bool               `json:"redirect_permanent"`
+	Serves            *bool              `json:"serves"`
+	RedirectToServes  *bool              `json:"redirect_to_serves"`
 }
 
 type EnvVar struct {

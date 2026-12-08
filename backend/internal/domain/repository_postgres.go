@@ -146,7 +146,8 @@ func redirectTarget(id *string) (pgtype.UUID, error) {
 }
 
 // redirectRefused is err, or ErrRedirectTargetInvalid when the foreign key
-// refused the target: deleted since check, or another service's.
+// refused the target: deleted since check, another service's, or (never
+// under the service's lock) one that redirects.
 func redirectRefused(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "domains_redirect_to_fkey" {
