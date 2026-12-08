@@ -204,11 +204,12 @@ func TestCheckerRedirects(t *testing.T) {
 	apex := "d1"
 	repo := &memRepo{domains: []Domain{
 		{ID: "d1", ServiceID: "s1", Hostname: "example.com"},
-		{ID: "d2", ServiceID: "s1", Hostname: "www.example.com", RedirectTo: &apex, CertificateAt: &time.Time{}},
+		{ID: "d2", ServiceID: "s1", Hostname: "www.example.com", RedirectTo: &apex},
 		{ID: "d3", ServiceID: "s1", Hostname: "old.example.com", RedirectTo: &apex},
 		{ID: "d4", ServiceID: "s1", Hostname: "new.example.com", RedirectTo: &apex},
 	}}
-	probe := &fakeProbe{redirects: map[string]string{"www.example.com": "https://example.com/"}}
+	probe := &fakeProbe{redirects: map[string]string{"www.example.com": "https://example.com/"},
+		certs: map[string]*x509.Certificate{"www.example.com": cert("www.example.com", "Let's Encrypt", time.Now().Add(time.Hour))}}
 	svc := routing{port: 8080, running: true, routed: map[string]string{
 		"example.com": "", "www.example.com": "example.com", "old.example.com": "",
 	}}
@@ -238,8 +239,8 @@ func TestCheckerRedirects(t *testing.T) {
 		assert.Equal(t, "203.0.113.10", a, "asked at the service's own server only")
 	}
 
-	assert.True(t, probe.verified["www.example.com"], "a certificate was seen for it: the answer is read only over a valid one")
-	assert.False(t, probe.verified["old.example.com"], "no certificate yet: read over whatever the server presents")
+	assert.True(t, probe.verified["www.example.com"], "the server presents a valid certificate for it: the answer is read only over that")
+	assert.False(t, probe.verified["old.example.com"], "no valid certificate there: read over whatever the server presents")
 
 	assert.Equal(t, RedirectUnknown, check("")["www.example.com"].Redirect, "the server's address is unknown")
 	assert.Zero(t, check("")["www.example.com"].RedirectStatus, "nothing answered")

@@ -32,6 +32,10 @@ ALTER TABLE domains ADD CONSTRAINT domains_redirect_not_self CHECK (redirect_to 
 -- Rollback: none needed to run the previous release, which ignores all
 -- four columns: a redirecting domain serves the app until this release is back,
 -- and deleting a target answers 500 (the foreign key) instead of 409.
+-- Applying an older schema.sql (a forced downgrade) needs
+--   ALTER TABLE domains DROP CONSTRAINT domains_redirect_to_fkey;
+-- first: atlas.hcl keeps foreign keys, and this one depends on the unique
+-- key Atlas would drop.
 -- To drop it all (contract.sql, once no release reads it):
 --   ALTER TABLE domains DROP CONSTRAINT IF EXISTS domains_redirect_not_self;
 --   ALTER TABLE domains DROP CONSTRAINT IF EXISTS domains_redirect_to_fkey;

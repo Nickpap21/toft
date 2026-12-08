@@ -274,17 +274,18 @@ func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed
 		}
 		return res
 	}
+	cert, verified, err := c.probe.Certificate(ctx, address, name)
 	if target != "" {
-		// Before a certificate has been seen for the name the server
-		// presents its default one, and the redirect is still worth reading.
-		status, location, err := c.probe.Redirect(ctx, address, d.Hostname, d.CertificateAt != nil)
+		// Over the certificate when the server presents a valid one.
+		// Without one (none issued yet, lapsed, a server the service just
+		// moved to) the redirect is still worth reading.
+		status, location, rerr := c.probe.Redirect(ctx, address, d.Hostname, err == nil && verified)
 		res.Redirect = RedirectUnknown
-		if err == nil {
+		if rerr == nil {
 			res.Redirect = redirectAnswer(status, location, target)
 			res.RedirectStatus = status
 		}
 	}
-	cert, verified, err := c.probe.Certificate(ctx, address, name)
 	switch {
 	case err != nil:
 		res.Certificate = CertUnknown
