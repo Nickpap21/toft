@@ -285,6 +285,32 @@ func TestARedirectIsNoSharedRoute(t *testing.T) {
 	assert.False(t, sw.RoutesShared)
 }
 
+// A redirect that changes (its target, or permanent to temporary) has
+// routers of another name, so the two slots never define one router
+// differently, which would take the name down until the previous slot is
+// gone. The same holds when it takes another name's place in the list.
+func TestAChangedRedirectIsNoRoutingChange(t *testing.T) {
+	to := func(target string, permanent bool) service.AccessControl {
+		return service.AccessControl{Redirects: map[string]service.Redirect{"www.example.com": {Target: target, Permanent: permanent}}}
+	}
+	names := []string{"web.example.com", "www.example.com", "shop.example.com"}
+	for name, next := range map[string]service.AccessControl{
+		"temporary":      to("web.example.com", false),
+		"another target": to("shop.example.com", true),
+		"another name": {Redirects: map[string]service.Redirect{
+			"www.example.com": {Target: "web.example.com", Permanent: true}, "shop.example.com": {Target: "web.example.com", Permanent: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fakedocker.New(t)
+			f.Add(slotBlue, container.StateRunning, routeLabels(slotSvcID, names, 3000, to("web.example.com", true)))
+			sw := &rollout.SlotSwitch{}
+			require.NoError(t, runContainerBlueGreen(sw, f.Client(), rollout.NetConfig{}, netplan.LegacyPlan(slotSvcID, "web", "", ""), slotSvcID, "web", "", "app:2",
+				names, nil, 3000, "", "", nil, "", "", next, rollout.Security{}, nil))
+			assert.False(t, sw.RoutingChanged)
+		})
+	}
+}
+
 // The deploy that follows a temporary name's certificate turns its HTTP
 // router from serving into redirecting. Both slots still serve the name
 // over HTTPS, so the switch must drain the previous one as any other does.

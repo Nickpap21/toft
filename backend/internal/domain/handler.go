@@ -200,7 +200,7 @@ var redirectRefusals = []struct {
 func refuseRedirect(c *gin.Context, err error) bool {
 	for _, r := range redirectRefusals {
 		if errors.Is(err, r.err) {
-			respond.ErrorData(c, r.status, err.Error(), gin.H{"code": r.code})
+			respond.ErrorData(c, r.status, r.err.Error(), gin.H{"code": r.code})
 			return true
 		}
 	}

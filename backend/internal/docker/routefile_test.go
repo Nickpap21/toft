@@ -47,7 +47,7 @@ func TestEveryLabelledRouteHasAFile(t *testing.T) {
 		t.Fatalf("wildcard %+v", r.TLS)
 	}
 	d, _ := rollout.RoutesFor(id[:8], cases["redirect"], []string{"c"})
-	to := d.HTTP.Routers["paas-1234abcd-1-redirect-http"].Middlewares[0]
+	to := d.HTTP.Routers[strings.TrimPrefix(redirectRouter(t, cases["redirect"], "www.example.com"), "traefik.http.routers.")+"-http"].Middlewares[0]
 	if rr := d.HTTP.Middlewares[to].RedirectRegex; rr == nil || *rr != (rollout.FileRedirectRegex{Regex: rollout.RedirectRegex, Replacement: "https://example.com/${1}", Permanent: true}) {
 		t.Fatalf("redirect %+v", rr)
 	}

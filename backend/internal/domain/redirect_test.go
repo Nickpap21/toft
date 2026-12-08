@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,17 @@ type auditLog struct{ entries []auditEntry }
 
 func (a *auditLog) WriteAuditLogDetail(_ context.Context, _, _, action, _ string, detail map[string]any) {
 	a.entries = append(a.entries, auditEntry{action, detail})
+}
+
+// A refusal answers the rule's own sentence, whatever wrapped it on the
+// way up: never the name of a query.
+func TestRefusalDoesNotNameTheQuery(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	require.True(t, refuseRedirect(c, fmt.Errorf("SaveNewDomain: %w", ErrRedirectTargetInvalid)))
+	assert.Contains(t, w.Body.String(), ErrRedirectTargetInvalid.Error())
+	assert.NotContains(t, w.Body.String(), "SaveNewDomain")
 }
 
 // Each refusal of the redirect rules is a stable code; the database keeps

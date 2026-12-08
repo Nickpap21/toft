@@ -41,6 +41,21 @@ func TestRoutedRedirects(t *testing.T) {
 	assert.Equal(t, map[string]string{"example.com": "", "www.example.com": "example.com", "shop.example.com": ""}, hosts)
 }
 
+// While a deploy's two slots run, one serving a name and one redirecting
+// it, the name reads as redirecting whichever container is listed first.
+func TestRoutedRedirectsAcrossSlots(t *testing.T) {
+	id := "8f14e45f-0000-0000-0000-000000000000"
+	names := []string{"example.com", "www.example.com"}
+	serves := container.Summary{State: "running", Labels: buildTraefikLabels(id, names, 8080, service.AccessControl{})}
+	redirects := container.Summary{State: "running", Labels: buildTraefikLabels(id, names, 8080, service.AccessControl{
+		Redirects: map[string]service.Redirect{"www.example.com": {Target: "example.com", Permanent: true}}})}
+	want := map[string]string{"example.com": "", "www.example.com": "example.com"}
+	for _, list := range [][]container.Summary{{serves, redirects}, {redirects, serves}} {
+		hosts, _ := routedHostsOf(list, id)
+		assert.Equal(t, want, hosts)
+	}
+}
+
 // A temporary (sslip.io) name serves over HTTP, with the same middlewares as
 // over HTTPS, while its certificate waits (D-150); every other name's HTTP
 // router redirects.

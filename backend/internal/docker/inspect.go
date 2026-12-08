@@ -359,8 +359,8 @@ func (o *RemoteOrchestrator) RoutedHosts(ctx context.Context, serviceID, service
 // routedHostsOf reads, from the running containers among list, the
 // hostnames the platform's routers send to them (buildTraefikLabels): a
 // Host rule's name, and a wildcard router's certificate name ("*.base"),
-// each with the hostname its router redirects to ("" when it serves): the
-// redirectregex replacement of one of its middlewares. running is false
+// each with the hostname its router redirects to ("" when every one
+// serves): the redirectregex replacement of one of its middlewares. running is false
 // when none of them runs. Only the service's own routers and middlewares
 // are read (paas-<id8>-…); images can't add routers of their own.
 func routedHostsOf(list []container.Summary, serviceID string) (map[string]string, bool) {
@@ -394,7 +394,11 @@ func routedHostsOf(list []container.Summary, serviceID string) (map[string]strin
 					target, _, _ = strings.Cut(t, "/")
 				}
 			}
-			hosts[host] = target
+			// Two slots of one deploy may disagree: a name that one of
+			// them redirects reads as redirecting, in whatever order.
+			if hosts[host] == "" {
+				hosts[host] = target
+			}
 		}
 	}
 	return hosts, running
