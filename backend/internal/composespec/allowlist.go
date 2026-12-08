@@ -112,7 +112,9 @@ type findings struct {
 // add records a finding for a key of class c, once per field. file is the
 // file it is in when that isn't the stack's own; pattern "" is a file or a
 // reference the raw walk couldn't read. A grant key's finding carries its row
-// and its value as canonical JSON, which a grant pins.
+// and its value as canonical JSON, which a grant pins, unless the value holds
+// ${...}: as a build field's, something after this check could evaluate it
+// (a key pinned by its YAML is read before interpolation).
 func (f *findings) add(pattern, file, field string, c keyClass, value func() any) {
 	if c == classOpen || c == classFree || c == classRuled || f.seen[field] {
 		return
@@ -120,7 +122,7 @@ func (f *findings) add(pattern, file, field string, c keyClass, value func() any
 	f.seen[field] = true
 	v := Violation{Rule: RuleUnreviewedKey, Service: serviceOf(pattern, field), Field: field}
 	if c == classGrant {
-		if b, err := json.Marshal(value()); err == nil {
+		if b, err := json.Marshal(value()); err == nil && !strings.Contains(string(b), "${") {
 			v.Key, v.Value = pattern, string(b)
 		}
 	}
@@ -132,6 +134,8 @@ func (f *findings) add(pattern, file, field string, c keyClass, value func() any
 		v.Message = "Toft couldn't read this the way Compose does, so it couldn't check its keys"
 	case c == classNever:
 		v.Message = "Toft doesn't run this key. Remove it"
+	case c == classGrant && v.Key == "":
+		v.Message = "Toft doesn't run this key yet, and an operator can't allow a value that holds ${...}. Remove it, or write the value out"
 	default:
 		v.Message = "Toft doesn't run this key yet. Remove it, or ask an operator of this instance to allow it for this project"
 	}
