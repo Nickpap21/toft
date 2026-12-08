@@ -11,14 +11,17 @@
 --   - allowlist_version: composespec.AllowlistVersion of the release that
 --     checked it. A row of another version reads as not checked since the
 --     upgrade.
+--   - findings_at: checked_at as this release wrote the findings. The
+--     queries read the version only while the two match.
 --   - source may be 'save': a compose file stored in Toft has a row too,
 --     written when it or its variables are saved and at the panel's start.
 --
 -- Forward-only (D-63): the previous release (v1.2.8) knows none of the
--- three. A row it inserts after a rollback has a NULL unreviewed and
--- allowlist_version, so this release reads it as not checked, which it is.
--- It reads rows only for stacks from a repository, so it ignores those of
--- stored files.
+-- four. A row it inserts after a rollback has a NULL unreviewed and
+-- allowlist_version; a row it updates keeps this release's findings but
+-- gets a new checked_at, so findings_at no longer matches. Either way this
+-- release reads it as not checked, which it is. v1.2.8 reads rows only for
+-- stacks from a repository, so it ignores those of stored files.
 --
 -- Locks: dropping NOT NULL and a default, and ADD COLUMN without a default,
 -- rewrite nothing. Replacing the source CHECK reads every row once under
@@ -28,6 +31,7 @@ ALTER TABLE service_deploy_policy_checks
     ALTER COLUMN unreviewed DROP NOT NULL,
     ALTER COLUMN unreviewed DROP DEFAULT,
     ADD COLUMN IF NOT EXISTS allowlist_version TEXT,
+    ADD COLUMN IF NOT EXISTS findings_at TIMESTAMPTZ,
     DROP CONSTRAINT IF EXISTS service_deploy_policy_checks_source_check,
     ADD CONSTRAINT service_deploy_policy_checks_source_check CHECK (source IN ('deploy', 'check', 'save'));
 
@@ -39,5 +43,6 @@ ALTER TABLE service_deploy_policy_checks
 --       ALTER COLUMN unreviewed SET DEFAULT '[]',
 --       ALTER COLUMN unreviewed SET NOT NULL,
 --       DROP COLUMN IF EXISTS allowlist_version,
+--       DROP COLUMN IF EXISTS findings_at,
 --       DROP CONSTRAINT IF EXISTS service_deploy_policy_checks_source_check,
 --       ADD CONSTRAINT service_deploy_policy_checks_source_check CHECK (source IN ('deploy', 'check'));

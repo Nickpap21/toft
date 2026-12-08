@@ -36,7 +36,7 @@ func (q *Queries) DeleteComposeKeyGrant(ctx context.Context, arg DeleteComposeKe
 const getPolicyCheck = `-- name: GetPolicyCheck :one
 SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
        COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
-       COALESCE(c.allowlist_version, '')::text AS allowlist_version
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 WHERE c.service_id = $1
 `
@@ -270,7 +270,7 @@ FROM services s
 LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
 WHERE s.source_type = 'docker-compose' AND s.compose_repo_url = '' AND s.repository_id IS NULL
   AND ($1::uuid IS NULL OR s.environment_id = $1::uuid)
-  AND (NOT $2::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM $3::text)
+  AND (NOT $2::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM $3::text OR c.findings_at IS DISTINCT FROM c.checked_at)
 ORDER BY s.id
 `
 
@@ -307,7 +307,7 @@ func (q *Queries) ListInlineStacksToRecord(ctx context.Context, arg ListInlineSt
 const listPolicyChecks = `-- name: ListPolicyChecks :many
 SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
        COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
-       COALESCE(c.allowlist_version, '')::text AS allowlist_version
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 `
 
@@ -590,7 +590,7 @@ SELECT s.id::text AS id, s.name, (s.compose_repo_url <> '' OR s.repository_id IS
        COALESCE(p.id::text, '')::text AS project_id, COALESCE(p.name, '')::text AS project_name,
        COALESCE(e.name, '')::text AS environment_name,
        COALESCE(o.id::text, '')::text AS org_id, COALESCE(o.name, '')::text AS org_name,
-       c.unreviewed, COALESCE(c.allowlist_version, '')::text AS allowlist_version, c.checked_at,
+       c.unreviewed, COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version, c.checked_at,
        COALESCE(c.source, '')::text AS source
 FROM services s
 LEFT JOIN environments e ON e.id = s.environment_id
@@ -738,12 +738,12 @@ func (q *Queries) RepinPolicyValues(ctx context.Context, arg RepinPolicyValuesPa
 }
 
 const upsertPolicyCheck = `-- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version)
-VALUES ($1, $2, NOW(), $3, $4, $5, $6::uuid, $7)
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version, findings_at)
+VALUES ($1, $2, NOW(), $3, $4, $5, $6::uuid, $7, NOW())
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
     unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by,
-    allowlist_version = EXCLUDED.allowlist_version
+    allowlist_version = EXCLUDED.allowlist_version, findings_at = EXCLUDED.findings_at
 `
 
 type UpsertPolicyCheckParams struct {
@@ -757,6 +757,9 @@ type UpsertPolicyCheckParams struct {
 }
 
 // checked_by is NULL but for Check now.
+// findings_at is checked_at as this release wrote it: a release before
+// 0093 rewrites checked_at and not the findings, which then read as not
+// checked (the version is read only while the two match).
 func (q *Queries) UpsertPolicyCheck(ctx context.Context, arg UpsertPolicyCheckParams) error {
 	_, err := q.db.Exec(ctx, upsertPolicyCheck,
 		arg.ServiceID,

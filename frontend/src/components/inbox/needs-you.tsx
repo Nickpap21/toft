@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, ChevronRight, CircleAlert, CircleDot, CircleX, Database, FileText, HardDrive, KeyRound, Server as ServerIcon, ShieldCheck, X, Zap, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, CircleAlert, CircleDot, CircleX, Database, FileText, HardDrive, KeyRound, Server as ServerIcon, ShieldCheck, X, Zap, type LucideIcon } from "lucide-react";
 import { timeAgo, type NeedsIcon, type NeedsItem } from "@/components/home/home";
 import { FreeSpaceButton } from "@/components/servers/disk-card";
+import { ComposeStackList } from "@/components/compose/stacks";
+import { useIsOperator } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api/client";
 import { inboxService } from "@/lib/api/inbox.service";
 import { TONE_CLASSES, type StatusTone } from "@/lib/status";
@@ -24,6 +26,7 @@ const ICON: Record<NeedsIcon, LucideIcon> = {
   agent: Zap,
   backup: CircleX,
   kit: KeyRound,
+  warning: AlertTriangle,
 };
 
 const TONE_TEXT: Record<StatusTone, string> = {
@@ -47,6 +50,11 @@ function Tile({ item }: { item: NeedsItem }) {
   );
 }
 
+/** The compose report is Instance's: an owner or developer acts per stack. */
+function ForOperators({ children, otherwise = null }: { children: React.ReactNode; otherwise?: React.ReactNode }) {
+  return useIsOperator() ? children : otherwise;
+}
+
 /** Needs you (board Inbox, D-88, D-140): what needs the person, in the
  *  server's order, each with one thing to do; in the inbox each can be
  *  marked done. */
@@ -59,14 +67,21 @@ export function NeedsYouRows({ items, now, onDone, done = false }: { items: Need
           <div className="flex min-w-0 flex-1 flex-col sm:basis-[300px]">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className={cn("text-xs font-semibold", TONE_TEXT[item.tone])}>{item.kind}</span>
-              <Link href={item.href} className="text-sm font-medium text-fg [overflow-wrap:anywhere] hover:underline">{item.title}</Link>
+              {item.stacks ? (
+                <ForOperators otherwise={<span className="text-sm font-medium text-fg [overflow-wrap:anywhere]">{item.title}</span>}>
+                  <Link href={item.href} className="text-sm font-medium text-fg [overflow-wrap:anywhere] hover:underline">{item.title}</Link>
+                </ForOperators>
+              ) : (
+                <Link href={item.href} className="text-sm font-medium text-fg [overflow-wrap:anywhere] hover:underline">{item.title}</Link>
+              )}
             </div>
-            {item.meta && <p className="mt-0.5 line-clamp-3 text-[13px] leading-[19px] text-muted [overflow-wrap:anywhere]">{item.meta}</p>}
+            {item.meta && <p className={cn("mt-0.5 text-[13px] leading-[19px] text-muted [overflow-wrap:anywhere]", !item.stacks && "line-clamp-3")}>{item.meta}</p>}
             {item.code && (
               <code className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-subtle bg-ground px-2.5 py-2 font-mono text-xs leading-[18px] text-status-failed-fg">
                 {item.code}
               </code>
             )}
+            {item.stacks && <ComposeStackList stacks={item.stacks} />}
             {item.related && (
               <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
                 <CircleDot className="h-3.5 w-3.5" aria-hidden="true" />
@@ -81,6 +96,12 @@ export function NeedsYouRows({ items, now, onDone, done = false }: { items: Need
             </time>
             {item.disk ? (
               <FreeSpaceButton serverId={item.disk.serverId} where={item.disk.where} className={cn(button, "max-sm:flex-1")} />
+            ) : item.stacks ? (
+              <ForOperators>
+                <Link href={item.href} className={cn(button, "max-sm:flex-1")}>
+                  {item.action}
+                </Link>
+              </ForOperators>
             ) : (
               <Link href={item.href} className={cn(button, "max-sm:flex-1")}>
                 {item.action}
@@ -109,7 +130,12 @@ export function NeedsYouRows({ items, now, onDone, done = false }: { items: Need
 export function HomeNeedsRows({ items, now }: { items: NeedsItem[]; now: number }) {
   return (
     <ul className="flex flex-col">
-      {items.map((item) => (
+      {items.map((item) => item.stacks ? (
+        // Its stacks each have a button: no row-wide link around them.
+        <li key={item.key} className="border-t border-subtle first:border-t-0">
+          <NeedsYouRows items={[item]} now={now} />
+        </li>
+      ) : (
         <li key={item.key} className="border-t border-subtle first:border-t-0">
           <Link
             href={item.href}

@@ -10,8 +10,9 @@ import (
 )
 
 // A row recorded under another allowlist version reads as not checked since
-// the upgrade, on the card and in Needs you; the start's RecordStale
-// re-records a stored file, and a repository stack waits for Check now.
+// the upgrade in Needs you, and on a repository stack's card; a stored
+// file's card evaluates the file itself. The start's RecordStale re-records
+// a stored file, and a repository stack waits for Check now.
 func TestChangedAllowlistVersionReadsAsNotChecked(t *testing.T) {
 	repo := newFakeRepo()
 	repo.services["a1"] = dnsService("a1", "pa", "1.1.1.1")
@@ -34,12 +35,14 @@ func TestChangedAllowlistVersionReadsAsNotChecked(t *testing.T) {
 	assert.Equal(t, []string{"dns"}, stacks[0].Keys)
 
 	svc.SetAllowlistVersion("the next release's")
-	for _, id := range []string{"a1", "a2"} {
-		p, err = svc.ServicePolicy(ctx, "member", "org-a", id)
-		require.NoError(t, err)
-		assert.True(t, p.NotChecked, id)
-		assert.Empty(t, p.Unreviewed, id)
-	}
+	p, err = svc.ServicePolicy(ctx, "member", "org-a", "a2")
+	require.NoError(t, err)
+	assert.True(t, p.NotChecked)
+	assert.Empty(t, p.Unreviewed)
+	p, err = svc.ServicePolicy(ctx, "member", "org-a", "a1")
+	require.NoError(t, err)
+	assert.False(t, p.NotChecked, "a stored file's card reads the file")
+	require.Len(t, p.Unreviewed, 1)
 	stacks, _, err = svc.NeedsReview(ctx, "org-a")
 	require.NoError(t, err)
 	require.Len(t, stacks, 2)
@@ -100,4 +103,25 @@ func TestRecordStoredOnlyStoredFiles(t *testing.T) {
 	assert.NotEmpty(t, repo.checks["a1"].AllowlistVersion)
 	require.Len(t, repo.checks["a1"].Unreviewed, 1)
 	assert.Nil(t, repo.checks["r1"])
+}
+
+// A stored file's card shows the value a grant is checked against, even
+// when its recorded row is behind (a change that records nothing): the
+// operator is never shown a value the grant then refuses as changed.
+func TestStoredCardShowsTheGrantableValue(t *testing.T) {
+	repo := newFakeRepo()
+	repo.services["a1"] = dnsService("a1", "pa", "1.1.1.1")
+	repo.services["a1"].OrgID = "org-a"
+	svc := keyGrantService(repo)
+	ctx := context.Background()
+	svc.RecordStored(ctx, "a1")
+	repo.services["a1"] = dnsService("a1", "pa", "8.8.8.8")
+	repo.services["a1"].OrgID = "org-a"
+
+	p, err := svc.ServicePolicy(ctx, "member", "org-a", "a1")
+	require.NoError(t, err)
+	require.Len(t, p.Unreviewed, 1)
+	assert.Equal(t, `["8.8.8.8"]`, p.Unreviewed[0].Value)
+	_, err = svc.GrantComposeKey(ctx, "op", "pa", deploypolicy.KeyGrantInput{ServiceID: "a1", Field: p.Unreviewed[0].Field, Value: p.Unreviewed[0].Value, Reason: "resolver"})
+	require.NoError(t, err)
 }

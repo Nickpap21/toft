@@ -1025,8 +1025,44 @@ func TestNeedsYouComposeUnreviewed(t *testing.T) {
 		}
 	}
 
+	// Marks are per user: done in o1 leaves o2's list, and a stack o1 adds
+	// brings o1's back.
+	repo := newFake()
+	var seen []string
+	svc := NewService(repo, fakePages{}, fakeInstance{}, nil, zap.NewNop())
+	compose := func(stacks []deploypolicy.ComposeStack) []string {
+		t.Helper()
+		svc.WithComposeReview(fakeCompose{mode: deploypolicy.ModeEnforce, stacks: stacks, scopes: &seen})
+		var keys []string
+		for _, org := range []string{"o1", "o2"} {
+			items, err := svc.NeedsYou(context.Background(), org, "ann", "developer", MarksOpen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := ""
+			for _, it := range items {
+				if it.Kind == "compose_unreviewed" {
+					key = it.Key
+				}
+			}
+			keys = append(keys, key)
+		}
+		return keys
+	}
+	keys := compose(stacks)
+	if keys[0] == "" || keys[1] == "" || keys[0] == keys[1] {
+		t.Fatalf("keys per workspace: %q", keys)
+	}
+	repo.done["ann"] = map[string]time.Time{keys[0]: time.Now()}
+	if got := compose(stacks); got[0] != "" || got[1] != keys[1] {
+		t.Errorf("after marking o1's done: %q", got)
+	}
+	if got := compose(append(slices.Clone(stacks), deploypolicy.ComposeStack{ServiceID: "s3", OrgID: "o1", Keys: []string{"dns"}})); got[0] == "" {
+		t.Error("a new stack in o1 didn't bring its item back")
+	}
+
 	var scopes []string
-	svc := NewService(newFake(), fakePages{}, fakeInstance{}, nil, zap.NewNop())
+	svc = NewService(newFake(), fakePages{}, fakeInstance{}, nil, zap.NewNop())
 	svc.WithComposeReview(fakeCompose{mode: deploypolicy.ModeEnforce, scopes: &scopes})
 	items, err := svc.NeedsYou(context.Background(), "o1", "ann", "owner", MarksOpen)
 	if err != nil {

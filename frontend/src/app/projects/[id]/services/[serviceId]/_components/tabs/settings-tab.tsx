@@ -14,10 +14,12 @@ import {
   Check,
   HelpCircle,
   Info,
+  Loader2,
   Minus,
   Plus,
   Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import { Read } from "@/components/shell/unreachable";
 import { Button } from "@/components/ui/button";
@@ -57,6 +59,7 @@ import { cn, possessive } from "@/lib/utils";
 import { placeable } from "@/components/servers/agent";
 import { isServing, statusLabel, statusTone, TONE_CLASSES } from "@/lib/status";
 import {
+  DeployPolicyActions,
   DeployPolicyBody,
   deployPolicyQuery,
   deployPolicyQueryKey,
@@ -1409,12 +1412,26 @@ export function SettingsTab({
                   {chip.tone === "pending" && (
                     <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                   )}
+                  {chip.tone === "failed" && (
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {chip.tone === "building" && (
+                    <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
+                  )}
                   {chip.text}
                 </span>
               )
             }
+            action={
+              <DeployPolicyActions serviceId={serviceId} name={name} canCheck={canDeploy} />
+            }
           >
-            <DeployPolicyBody serviceId={serviceId} name={name} />
+            <DeployPolicyBody
+              serviceId={serviceId}
+              name={name}
+              projectId={service.project_id}
+              compose={isCompose}
+            />
           </Section>
 
           {canDeploy && (

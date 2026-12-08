@@ -1010,6 +1010,7 @@ type ServiceDeployPolicyCheck struct {
 	Source           string             `json:"source"`
 	CheckedBy        pgtype.UUID        `json:"checked_by"`
 	AllowlistVersion *string            `json:"allowlist_version"`
+	FindingsAt       pgtype.Timestamptz `json:"findings_at"`
 }
 
 type ServiceDeployPolicyException struct {

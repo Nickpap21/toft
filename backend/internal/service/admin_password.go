@@ -173,6 +173,8 @@ func (s *ServiceManager) ResetAdminPassword(ctx context.Context, userID, service
 		}
 		return nil, err
 	}
+	// The secret changed inside the transaction, which records nothing.
+	s.recordPolicy(ctx, svc)
 	if unconfirmed {
 		return nil, ErrResetUnconfirmed
 	}

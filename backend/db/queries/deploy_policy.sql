@@ -95,23 +95,26 @@ WHERE e.service_id = sqlc.arg(service_id)
 -- for one from a repository, a save's for one stored in Toft.
 SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
        COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
-       COALESCE(c.allowlist_version, '')::text AS allowlist_version
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 WHERE c.service_id = $1;
 
 -- name: UpsertPolicyCheck :exec
 -- checked_by is NULL but for Check now.
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version)
-VALUES ($1, $2, NOW(), $3, $4, sqlc.arg(source), sqlc.narg(checked_by)::uuid, sqlc.arg(allowlist_version))
+-- findings_at is checked_at as this release wrote it: a release before
+-- 0093 rewrites checked_at and not the findings, which then read as not
+-- checked (the version is read only while the two match).
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by, allowlist_version, findings_at)
+VALUES ($1, $2, NOW(), $3, $4, sqlc.arg(source), sqlc.narg(checked_by)::uuid, sqlc.arg(allowlist_version), NOW())
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
     unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by,
-    allowlist_version = EXCLUDED.allowlist_version;
+    allowlist_version = EXCLUDED.allowlist_version, findings_at = EXCLUDED.findings_at;
 
 -- name: ListPolicyChecks :many
 SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
        COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name,
-       COALESCE(c.allowlist_version, '')::text AS allowlist_version
+       COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version
 FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by;
 
 -- name: ListInlineStacksToRecord :many
@@ -124,7 +127,7 @@ FROM services s
 LEFT JOIN service_deploy_policy_checks c ON c.service_id = s.id
 WHERE s.source_type = 'docker-compose' AND s.compose_repo_url = '' AND s.repository_id IS NULL
   AND (sqlc.narg(environment_id)::uuid IS NULL OR s.environment_id = sqlc.narg(environment_id)::uuid)
-  AND (NOT sqlc.arg(only_stale)::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM sqlc.arg(allowlist_version)::text)
+  AND (NOT sqlc.arg(only_stale)::bool OR c.unreviewed IS NULL OR c.source <> 'save' OR c.allowlist_version IS DISTINCT FROM sqlc.arg(allowlist_version)::text OR c.findings_at IS DISTINCT FROM c.checked_at)
 ORDER BY s.id;
 
 -- name: ListReviewStacks :many
@@ -136,7 +139,7 @@ SELECT s.id::text AS id, s.name, (s.compose_repo_url <> '' OR s.repository_id IS
        COALESCE(p.id::text, '')::text AS project_id, COALESCE(p.name, '')::text AS project_name,
        COALESCE(e.name, '')::text AS environment_name,
        COALESCE(o.id::text, '')::text AS org_id, COALESCE(o.name, '')::text AS org_name,
-       c.unreviewed, COALESCE(c.allowlist_version, '')::text AS allowlist_version, c.checked_at,
+       c.unreviewed, COALESCE(CASE WHEN c.findings_at = c.checked_at THEN c.allowlist_version END, '')::text AS allowlist_version, c.checked_at,
        COALESCE(c.source, '')::text AS source
 FROM services s
 LEFT JOIN environments e ON e.id = s.environment_id

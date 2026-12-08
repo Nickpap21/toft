@@ -3,6 +3,7 @@
 import { ProjectIssuesCard } from "@/components/issues/settings";
 import { PreviewsSettingsCard } from "@/components/previews/settings-card";
 import { ProjectAgentsCard } from "@/components/agents/project-card";
+import { ComposeKeysCard } from "@/components/compose/grants-card";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -263,6 +264,7 @@ export default function ProjectSettingsPage() {
         ...(canManage ? [{ id: "hook", label: "Deploy on push" }] : []),
         { id: "issues", label: "Issues" },
         { id: "obs", label: "Logs and metrics" },
+        { id: "compose", label: "Compose keys allowed" },
         { id: "keys", label: "API keys", count: ownKeys.length ? `${ownKeys.length}${keys?.next ? "+" : ""}` : undefined },
         ...(isOwner ? [{ id: "delete", label: `Delete ${project.name}` }] : []),
       ]
@@ -690,6 +692,8 @@ export default function ProjectSettingsPage() {
               )}
             </div>
           </section>
+
+          <ComposeKeysCard projectId={projectId} projectName={project.name} />
 
           <section id="s-keys" tabIndex={-1} aria-labelledby="keys-h" className={section}>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-subtle px-4 py-3">

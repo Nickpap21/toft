@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeployPolicyReport, DeployPolicyReportEntry, PolicyViolation } from "@/lib/api/deploypolicy.service";
-import { exceptionValues, notesSummary, perWorkspace, sections, whereOf } from "./report-view";
+import { composeStacks, composeSummary, exceptionValues, notesSummary, perWorkspace, sections, whereOf } from "./report-view";
 
 const v: PolicyViolation = { rule: "host_exec", field: "pre_deploy_commands[0]", message: "a command runs on the host" };
 const entry = (over: Partial<DeployPolicyReportEntry>): DeployPolicyReportEntry => ({
@@ -24,6 +24,8 @@ const entry = (over: Partial<DeployPolicyReportEntry>): DeployPolicyReportEntry 
   exception_granted_at: null,
   allowed_values: null,
   last_deploy_check: null,
+  unreviewed: [],
+  not_checked: false,
   ...over,
 });
 const report = (services: DeployPolicyReportEntry[]): DeployPolicyReport => ({
@@ -107,5 +109,28 @@ describe("exceptionValues", () => {
         { text: "agent:2", pending: true },
       ],
     });
+  });
+});
+
+describe("composeStacks", () => {
+  const f = (field: string, over: object = {}) => ({ rule: "compose_unreviewed", service: "web", field, key: field.replace("services.web.", "services.*."), value: "x", message: "m", grant: null, ...over });
+  const grant = { id: "g", key: "services.*.dns", value: "x", reason: "r", granted_by: "u", granted_by_name: "admin", granted_by_email: "", created_at: "2026-12-08T10:00:00Z", stale: false };
+
+  it("lists stacks with an ungranted key or not checked, by workspace, and skips fully granted ones", () => {
+    const { groups, count } = composeStacks(report([
+      entry({ service_id: "a", unreviewed: [f("services.web.ports[0]")] }),
+      entry({ service_id: "b", unreviewed: [f("services.web.dns", { grant })] }),
+      entry({ service_id: "c", org_id: "o2", org_name: "acme", not_checked: true }),
+      entry({ service_id: "d" }),
+    ]));
+    expect(count).toBe(2);
+    expect(groups.map((g) => [g.orgName, g.entries.map((e) => e.service_id)])).toEqual([["Founders", ["a"]], ["acme", ["c"]]]);
+  });
+
+  it("says what each key is, once, in the mode's words", () => {
+    const e = entry({ unreviewed: [f("services.web.ports[0]"), f("services.web.ports[1]"), f("services.web.build.cache_to", { key: undefined }), f("services.web.dns", { grant })] });
+    const key = (x: { field: string }) => x.field.replace(/\[\d+\]/g, "").replace("services.web.", "");
+    expect(composeSummary(e, false, key)).toBe("ports refused from the next release · build.cache_to can’t be allowed · dns allowed for storefront");
+    expect(composeSummary(e, true, key)).toBe("ports not reviewed · build.cache_to can’t be allowed · dns allowed for storefront");
   });
 });

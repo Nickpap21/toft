@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Check,
   ChevronRight,
+  Circle,
   Info,
   RefreshCw,
   ShieldAlert,
@@ -46,8 +47,15 @@ import {
   th,
 } from "@/components/settings/settings-frame";
 import { InstanceFrame } from "@/components/instance/instance-frame";
+import { CheckNowButton } from "@/components/compose/check-now";
+import { shortKey } from "@/app/projects/[id]/services/[serviceId]/_components/deploy-policy-card";
+import { ago } from "@/lib/time";
+import { useNow } from "@/components/servers/agent-card";
 import { SectionsLayout } from "@/app/servers/[id]/sections";
 import {
+  composeStacks,
+  byReportOrder,
+  composeSummary,
   exceptionValues,
   notesSummary,
   perWorkspace,
@@ -80,6 +88,7 @@ export default function DeployPolicyPage() {
   );
   const r = report.data;
   const s = r ? sections(r) : null;
+  const stacks = r ? composeStacks(r) : null;
   const warn = r?.mode === "warn";
 
   return (
@@ -118,6 +127,9 @@ export default function DeployPolicyPage() {
         <SectionsLayout
           label="Jump to a deploy policy section"
           sections={[
+            ...(stacks && stacks.count > 0
+              ? [{ id: "compose", label: "Compose keys", count: { n: stacks.count, tone: "warn" as const } }]
+              : []),
             { id: "mode", label: "Mode" },
             {
               id: "refused",
@@ -129,6 +141,49 @@ export default function DeployPolicyPage() {
             { id: "rules", label: "Rules", count: { n: r.rules.length } },
           ]}
         >
+          {stacks && stacks.count > 0 && (
+            <section id="compose" tabIndex={-1} aria-labelledby="compose-h" className={card}>
+              <CardHead
+                id="compose-h"
+                title="Compose keys outside the defaults"
+                sum={
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-status-pending-soft px-1.5 font-mono text-[11px] text-status-pending-fg">
+                    {stacks.count}
+                  </span>
+                }
+              >
+                <span className="text-xs text-muted">
+                  {warn ? "Not reviewed: warn mode logs these, it won’t refuse them" : "Refused from the next release unless allowed"}
+                </span>
+              </CardHead>
+              <p className="flex items-start gap-2.5 border-b border-subtle bg-status-pending-soft px-4 py-3 text-[13px] leading-5 text-fg/85">
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-none text-status-pending-fg" aria-hidden="true" />
+                <span>
+                  {warn ? (
+                    <>
+                      <b className="font-semibold text-fg">Warn mode logs these and won’t refuse them.</b> A deploy
+                      that uses a Compose key or value Toft hasn’t reviewed goes ahead with a warning in its log. Allow
+                      a key for its project from the service’s deploy policy card, or have its author remove it.
+                    </>
+                  ) : (
+                    <>
+                      <b className="font-semibold text-fg">This release deploys these with a warning.</b> From the
+                      next release, a deploy that uses a Compose key or value Toft hasn’t reviewed is refused, unless an
+                      operator allows the key for its project. Allow a key from the service’s deploy policy card, or
+                      have its author remove it.
+                    </>
+                  )}
+                </span>
+              </p>
+              {stacks.groups.map((g, i) => (
+                <ComposeGroup key={g.orgId || "none"} g={g} warn={warn} first={i === 0} />
+              ))}
+              <p className="border-t border-subtle px-4 py-3 text-[13px] text-muted">
+                Checked from each stack’s last check: a repository stack’s file is read only by a deploy or Check now.
+              </p>
+            </section>
+          )}
+
           <section id="mode" tabIndex={-1} aria-labelledby="mode-h" className={card}>
             <CardHead
               id="mode-h"
@@ -505,6 +560,100 @@ function Group({ g, warn, first }: { g: WorkspaceGroup; warn: boolean; first: bo
           ))}
         </div>
       ))}
+    </>
+  );
+}
+
+/** A workspace's compose stacks in the Compose keys card: Open settings in
+ *  the active workspace, Switch to it in another one, and Check now for a
+ *  repository stack not checked yet. */
+function ComposeGroup({ g, warn, first }: { g: WorkspaceGroup; warn: boolean; first: boolean }) {
+  const { user, switchOrg } = useAuth();
+  const [switching, setSwitching] = useState(false);
+  const active = !!g.orgId && g.orgId === user?.orgId;
+  const member = !!g.orgId && (user?.orgs ?? []).some((o) => o.org_id === g.orgId);
+  const open = async (href: string) => {
+    setSwitching(true);
+    try {
+      await switchOrg(g.orgId, href);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Failed to switch workspace");
+      setSwitching(false);
+    }
+  };
+  const now = useNow(30_000);
+  return (
+    <>
+      <div className={cn("flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-4 pb-1 pt-3", !first && "border-t border-subtle")}>
+        <h3 className="text-[13px] font-semibold text-fg">{g.orgName || "No workspace"}</h3>
+        <span className="text-xs text-muted">
+          {active
+            ? "Your active workspace"
+            : member
+              ? `Switch to ${g.orgName} to open its services`
+              : "You are not a member of this workspace"}
+        </span>
+      </div>
+      {g.entries.map((e) => {
+        const keys = [...new Set(byReportOrder(e.unreviewed).filter((f) => !f.grant).map(shortKey))];
+        const href = `${settingsHref(e)}#set-policy`;
+        const check = e.last_deploy_check;
+        return (
+          <div key={e.service_id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-subtle px-4 py-3.5 first:border-t-0">
+            <div className="flex min-w-0 flex-[1_1_420px] items-start gap-2.5">
+              {e.not_checked ? (
+                <Circle className="mt-[3px] h-[15px] w-[15px] flex-none text-status-pending-fg" role="img" aria-label="Not checked" />
+              ) : (
+                <AlertTriangle className="mt-[3px] h-[15px] w-[15px] flex-none text-status-pending-fg" role="img" aria-label="Not reviewed" />
+              )}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-fg">{nameOf(e)}</span>
+                  <span className="font-mono text-xs text-muted">{whereOf(e).replace(`${e.project_name} / `, "")}</span>
+                </span>
+                {keys.length > 0 && (
+                  <span className="flex flex-wrap gap-1.5">
+                    {keys.map((k) => (
+                      <code key={k} className="rounded border border-subtle bg-raised px-1.5 py-0.5 font-mono text-xs text-fg">
+                        {k}
+                      </code>
+                    ))}
+                  </span>
+                )}
+                <p className="text-[13px] leading-5 text-fg/85">
+                  {e.not_checked
+                    ? e.compose_checked_at_deploy
+                      ? "Not checked since the upgrade: its compose file comes from the repository and hasn’t been deployed or checked by this release."
+                      : "Not checked since the upgrade: Toft checks a stored compose file when the panel starts."
+                    : `${composeSummary(e, warn, shortKey)}. ${
+                        e.compose_checked_at_deploy
+                          ? check
+                            ? `Checked at ${check.commit_sha.slice(0, 7) || "an unknown commit"}, ${ago(check.checked_at, now)}.`
+                            : ""
+                          : "Its compose file is stored in Toft, checked each time it or its variables are saved."
+                      }`}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {active && e.not_checked && e.compose_checked_at_deploy && (
+                <CheckNowButton serviceId={e.service_id} name={nameOf(e)} className={cn(smallButton, "font-medium")} />
+              )}
+              {!(active && e.not_checked && e.compose_checked_at_deploy) &&
+                e.project_id &&
+                (active ? (
+                  <Link href={href} className={cn(smallButton, "font-medium")}>
+                    Open settings
+                  </Link>
+                ) : member ? (
+                  <button type="button" className={cn(smallButton, "font-medium")} disabled={switching} onClick={() => open(href)}>
+                    {switching ? "Switching…" : `Switch to ${g.orgName} and open settings`}
+                  </button>
+                ) : null)}
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }

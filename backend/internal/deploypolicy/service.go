@@ -718,17 +718,19 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 		unreviewed []UnreviewedFinding
 		notChecked bool
 	)
-	if svc.SourceType == SourceCompose {
+	// A stored file's findings are this evaluation's, the one a grant is
+	// checked against; a repository's, its last deploy or Check now.
+	if svc.SourceType == SourceCompose && !atDeploy {
+		unreviewed = ev.unreviewed
+	} else if svc.SourceType == SourceCompose {
 		row, err := s.repo.GetLastCheck(ctx, serviceID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, fmt.Errorf("read the last deploy check: %w", err)
 		}
 		var ok bool
-		unreviewed, ok = s.findings(atDeploy, row)
+		unreviewed, ok = s.findings(true, row)
 		notChecked = !ok
-		if atDeploy {
-			last = repoCheck(row)
-		}
+		last = repoCheck(row)
 	}
 	unreviewed = s.withGrants(ctx, serviceID, unreviewed)
 	if unreviewed == nil {

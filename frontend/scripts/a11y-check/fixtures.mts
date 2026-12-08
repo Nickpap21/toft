@@ -413,6 +413,7 @@ get(`${P}/overview`, { data: { environments: [{ id: ENV, name: "production", col
 get(`${P}/environments`, { data: [environment, staging, preview] });
 get(`${P}/services`, { data: services });
 get(`${P}/shared-services`, { data: [shared] });
+get(`${P}/compose-key-grants`, { data: [{ id: id(1003), key: "services.*.dns", value: '["10.8.0.1"]', reason: "The VPN sidecar resolves through the office resolver.", granted_by: id(1004), granted_by_name: "Alex", granted_by_email: "alex@acme.test", created_at: ago(90), stale: false }] });
 get(`${P}/observability`, { data: { id: id(1002), org_id: ORG, project_id: PROJECT, grafana_url: "https://grafana.acme.test", created_at: ago(400), updated_at: ago(40) } });
 get(`${P}/webhook`, { data: { url: "https://panel.acme.test/api/v1/webhooks/github/3f9a1c7e", secret: "whsec_3f9a1c7e5b2d4f6a", last_push_at: ago(30), last_push_repo: "acme/storefront" } }); // gitleaks:allow
 get(`${P}/data`, { data: [{ service_id: DB_SERVICE, service_name: "postgres", server_name: "eu-central-1", read: true, volumes: [{ name: "pgdata", bytes: 2147483648, from: "volume" }] }] });

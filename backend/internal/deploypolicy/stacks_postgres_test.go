@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	"github.com/Nickpap21/toft/backend/internal/testdb"
@@ -72,7 +73,8 @@ func ids(stacks []deploypolicy.ComposeStack) []string {
 // one; never a preview's copy; a stack from either kind of repository
 // isn't recorded on a save and reads as not checked until it deploys or is
 // checked; a row from before 0093 (NULL findings) or of another version
-// reads as not checked; a grant takes a stack off.
+// reads as not checked, as does one the previous release deployed over;
+// a grant takes a stack off.
 func TestPostgres_NeedsReview(t *testing.T) {
 	f := newStackFixture(t)
 	ctx := context.Background()
@@ -124,6 +126,23 @@ func TestPostgres_NeedsReview(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{f.fromURL, f.inline}, ids(stacks))
 	assert.True(t, stacks[0].NotChecked)
+	// The previous release's deploy over this release's row: v1.2.8's
+	// upsert, word for word. Its findings stay but are another commit's.
+	time.Sleep(2 * time.Millisecond)
+	_, err = f.db.Exec(ctx, `INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations)
+VALUES ($1, $2, NOW(), $3)
+ON CONFLICT (service_id) DO UPDATE
+SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations`, f.fromRepo, "def", "[]")
+	require.NoError(t, err)
+	stacks, _, err = svc.NeedsReview(ctx, f.orgA)
+	require.NoError(t, err)
+	assert.Equal(t, []string{f.fromURL, f.inline, f.fromRepo}, ids(stacks))
+	assert.True(t, stacks[2].NotChecked, "findings from before the previous release's deploy")
+	require.NoError(t, f.repo.SaveLastCheck(ctx, f.fromRepo, &deploypolicy.LastCheck{Source: deploypolicy.CheckSourceDeploy, CommitSHA: "def",
+		Unreviewed: []deploypolicy.UnreviewedFinding{}, AllowlistVersion: deploypolicy.AllowlistVersionForTest(svc)}))
+	stacks, _, err = svc.NeedsReview(ctx, f.orgA)
+	require.NoError(t, err)
+	assert.Equal(t, []string{f.fromURL, f.inline}, ids(stacks), "this release's next check counts again")
 
 	_, err = svc.GrantComposeKey(ctx, f.user, f.projectA, deploypolicy.KeyGrantInput{ServiceID: f.inline, Field: "services.web.dns", Value: `["1.1.1.1"]`, Reason: "resolver"})
 	require.NoError(t, err)

@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"hash/fnv"
 	"maps"
 	"regexp"
 	"slices"
@@ -314,7 +315,21 @@ func composeUnreviewed(stacks []deploypolicy.ComposeStack, at time.Time, orgID s
 	if at.IsZero() {
 		at = time.Now()
 	}
-	return []Item{{Key: "compose_unreviewed", Kind: "compose_unreviewed", Category: "deploys", Title: title, Detail: detail, At: at,
+	// Marks are per user, so the key names the list it stands for: the
+	// workspace (an operator's spans the instance) and its stacks. Another
+	// workspace's list, or a new stack, comes back.
+	scope := orgID
+	if operator {
+		scope = "instance"
+	}
+	ids := make([]string, 0, len(stacks))
+	for _, st := range stacks {
+		ids = append(ids, st.ServiceID)
+	}
+	slices.Sort(ids)
+	h := fnv.New64a()
+	h.Write([]byte(strings.Join(ids, ",")))
+	return []Item{{Key: "compose_unreviewed:" + scope + ":" + strconv.FormatUint(h.Sum64(), 36), Kind: "compose_unreviewed", Category: "deploys", Title: title, Detail: detail, At: at,
 		Stacks: append(own, others...), PolicyMode: string(mode)}}
 }
 

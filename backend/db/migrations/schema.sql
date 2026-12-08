@@ -675,7 +675,11 @@ CREATE TABLE IF NOT EXISTS service_deploy_policy_checks (
     checked_by UUID        REFERENCES users(id) ON DELETE SET NULL,
     -- composespec.AllowlistVersion of the release that checked it (0093);
     -- another (or NULL) reads as not checked since the upgrade.
-    allowlist_version TEXT
+    allowlist_version TEXT,
+    -- checked_at when this release wrote the findings (0093). A release
+    -- before it rewrites checked_at alone, so a mismatch reads as not
+    -- checked.
+    findings_at TIMESTAMPTZ
 );
 
 -- A project's allowance to use a compose key the allowlist hasn't reviewed

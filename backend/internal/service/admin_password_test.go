@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Nickpap21/toft/backend/internal/dbtx"
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	"github.com/Nickpap21/toft/backend/internal/envvar"
 	"github.com/Nickpap21/toft/backend/internal/reveal"
 	serverPkg "github.com/Nickpap21/toft/backend/internal/server"
@@ -89,6 +90,8 @@ func TestResetAdminPassword(t *testing.T) {
 	m.WithTransactor(dbtx.NewRunner(db))
 	m.WithReveals(reveals)
 	m.WithOrchestration(noServers{}, resetFactory{orch})
+	policy := &recordingPolicy{}
+	m.WithPolicyChecker(policy)
 
 	create := func(slug, image string, variables ...service.KeyValue) *service.SavedService {
 		t.Helper()
@@ -205,13 +208,18 @@ func TestResetAdminPassword(t *testing.T) {
 
 	// Umami's psql prints the accounts it set: none is a refusal.
 	umami := create("umami", "")
+	policy.recorded = nil
 	orch.out = func(string) string { return "0\n" }
 	_, err = m.ResetAdminPassword(ctx, alex, umami.ID)
 	require.ErrorAs(t, err, &refused)
 	require.Equal(t, "db", orch.ran[len(orch.ran)-1].ComposeService)
+	require.Empty(t, policy.recorded, "rolled back: nothing changed")
 	orch.out = func(string) string { return "1\n" }
 	_, err = m.ResetAdminPassword(ctx, alex, umami.ID)
 	require.NoError(t, err)
+	// The stack's new secret is recorded once the reset commits: the write
+	// inside its transaction records nothing.
+	require.Equal(t, []string{umami.ID}, policy.recorded)
 	orch.out = nil
 
 	// Stopped: nothing changes.
@@ -259,4 +267,15 @@ func TestResetAdminPassword(t *testing.T) {
 	_, err = m.UpdateConfig(ctx, ghost.ID, service.UpdateConfigInput{BasicAuthUser: "toft", BasicAuthPassword: "my-own"})
 	require.NoError(t, err)
 	require.Nil(t, kept(ghost.ID, alex))
+}
+
+// recordingPolicy allows every save and notes the stacks recorded.
+type recordingPolicy struct{ recorded []string }
+
+func (p *recordingPolicy) CheckSave(context.Context, deploypolicy.SaveCheck) deploypolicy.Decision {
+	return deploypolicy.Decision{}
+}
+
+func (p *recordingPolicy) RecordStored(_ context.Context, id string) {
+	p.recorded = append(p.recorded, id)
 }
