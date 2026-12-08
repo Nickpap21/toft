@@ -27,16 +27,11 @@ func TestRoutedHostsOf(t *testing.T) {
 }
 
 // A redirecting name's router names the middleware that sends it on
-// (plan 2026-12-02-domain-redirects §4); its target is read from it.
-// ponytail: hand-written labels until buildTraefikLabels writes redirects,
-// then this reads its output.
+// (buildTraefikLabels); its target is read from it.
 func TestRoutedRedirects(t *testing.T) {
 	id := "8f14e45f-0000-0000-0000-000000000000"
-	labels := buildTraefikLabels(id, []string{"example.com"}, 8080, service.AccessControl{})
-	labels["traefik.http.routers.paas-8f14e45f-1-redirect.rule"] = "Host(`www.example.com`)"
-	labels["traefik.http.routers.paas-8f14e45f-1-redirect.middlewares"] = "secure-headers@file,paas-8f14e45f-to-0a1b2c3d"
-	labels["traefik.http.routers.paas-8f14e45f-1-redirect-http.rule"] = "Host(`www.example.com`)"
-	labels["traefik.http.middlewares.paas-8f14e45f-to-0a1b2c3d.redirectregex.replacement"] = "https://example.com/${1}"
+	labels := buildTraefikLabels(id, []string{"example.com", "www.example.com"}, 8080, service.AccessControl{
+		Redirects: map[string]service.Redirect{"www.example.com": {Target: "example.com", Permanent: true}}})
 	// A middleware outside the service's own names is not read.
 	labels["traefik.http.routers.paas-8f14e45f-2-redirect.rule"] = "Host(`shop.example.com`)"
 	labels["traefik.http.routers.paas-8f14e45f-2-redirect.middlewares"] = "evil-to-x"

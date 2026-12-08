@@ -83,8 +83,8 @@ func PickActiveSlot(running map[string]container.Summary, activeDeployment strin
 // run, so the routes that use it stop working until one of them is gone.
 // shared: a router they define alike still serves through both, which needs
 // every conflict to be a router's own: a service or a middleware that
-// differs takes down the routers that name it. A router that only redirects
-// to HTTPS reaches neither container, so it is not one.
+// differs takes down the routers that name it. A router that only redirects,
+// to HTTPS or to another name, reaches neither container, so it is not one.
 func routingConflicts(labels map[string]string, serving []container.Summary) (changed, shared bool) {
 	mine := traefikObjects(labels)
 	routersOnly := true
@@ -96,13 +96,31 @@ func routingConflicts(labels map[string]string, serving []container.Summary) (ch
 			}
 			router := strings.HasPrefix(name, "traefik.http.routers.")
 			if maps.Equal(def, other) {
-				shared = shared || router && def["middlewares"] != "redirect-to-https@file"
+				shared = shared || router && !redirectsOnly(def["middlewares"], mine)
 			} else {
 				changed, routersOnly = true, routersOnly && router
 			}
 		}
 	}
 	return changed, changed && shared && routersOnly
+}
+
+// redirectsOnly reports whether a router with these middlewares answers
+// every request with a redirect: to HTTPS, or to another name (a
+// redirectregex among objects), after the headers every router sets.
+func redirectsOnly(middlewares string, objects map[string]map[string]string) bool {
+	redirects := false
+	for m := range strings.SplitSeq(middlewares, ",") {
+		_, toName := objects["traefik.http.middlewares."+m]["redirectregex.replacement"]
+		switch {
+		case m == "secure-headers@file":
+		case m == "redirect-to-https@file", toName:
+			redirects = true
+		default:
+			return false
+		}
+	}
+	return redirects
 }
 
 // traefikObjects groups Traefik labels by the object they define

@@ -45,6 +45,28 @@ type AccessControl struct {
 	// for (domain.CertificateAt, D-150): a temporary one among them is
 	// served over HTTPS like any other, no longer over plain HTTP.
 	Certified []string
+	// Redirects are the service's names that redirect to another of its
+	// names instead of serving (domain.RedirectTo), by hostname.
+	Redirects map[string]Redirect
+}
+
+// Redirect is where a redirecting name sends its visitors, keeping the
+// path and query.
+type Redirect struct {
+	Target    string // the hostname
+	Permanent bool
+}
+
+// Serving are those of hostnames that serve the app: not the ones that
+// redirect.
+func (ac AccessControl) Serving(hostnames []string) []string {
+	out := make([]string, 0, len(hostnames))
+	for _, h := range hostnames {
+		if _, ok := ac.Redirects[h]; !ok {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // VolumeMount describes a volume mounted into a container.

@@ -67,11 +67,31 @@ type FileServer struct {
 	URL string `yaml:"url"`
 }
 
-// FileMiddleware is a basic-auth or IP allowlist middleware.
+// FileMiddleware is a basic-auth, IP allowlist or redirect middleware.
 type FileMiddleware struct {
-	BasicAuth   *FileBasicAuth   `yaml:"basicAuth,omitempty"`
-	IPAllowList *FileIPAllowList `yaml:"ipAllowList,omitempty"`
+	BasicAuth     *FileBasicAuth     `yaml:"basicAuth,omitempty"`
+	IPAllowList   *FileIPAllowList   `yaml:"ipAllowList,omitempty"`
+	RedirectRegex *FileRedirectRegex `yaml:"redirectRegex,omitempty"`
 }
+
+// FileRedirectRegex sends a name's visitors to another name.
+type FileRedirectRegex struct {
+	Regex       string `yaml:"regex"`
+	Replacement string `yaml:"replacement"`
+	Permanent   bool   `yaml:"permanent,omitempty"`
+}
+
+// RedirectRegex is the regex of every redirect to another name: the whole
+// URL, its path and query captured. The router has already matched the
+// host, so the regex needn't name it.
+const RedirectRegex = `^https?://[^/]+/(.*)`
+
+// RedirectReplacement is where a redirect to target sends a URL
+// RedirectRegex matched: the same path and query on target, over HTTPS.
+func RedirectReplacement(target string) string { return "https://" + target + "/${1}" }
+
+// redirectReplacement is the only shape of replacement a route file takes.
+var redirectReplacement = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/\$\{1\}$`)
 
 // FileBasicAuth holds htpasswd entries.
 type FileBasicAuth struct {
@@ -170,6 +190,20 @@ func RoutesFor(id8 string, labels map[string]string, hosts []string) (*RouteFile
 				m.BasicAuth = &FileBasicAuth{Users: splitList(v)}
 			case "ipallowlist.sourcerange":
 				m.IPAllowList = &FileIPAllowList{SourceRange: splitList(v)}
+			case "redirectregex.regex", "redirectregex.replacement", "redirectregex.permanent":
+				if m.RedirectRegex == nil {
+					m.RedirectRegex = &FileRedirectRegex{}
+				}
+				switch {
+				case rest == "redirectregex.regex" && v == RedirectRegex:
+					m.RedirectRegex.Regex = v
+				case rest == "redirectregex.replacement" && redirectReplacement.MatchString(v):
+					m.RedirectRegex.Replacement = v
+				case rest == "redirectregex.permanent" && (v == "true" || v == "false"):
+					m.RedirectRegex.Permanent = v == "true"
+				default:
+					return nil, fmt.Errorf("label %s: %q is not a redirect the platform writes", k, v)
+				}
 			default:
 				return nil, fmt.Errorf("label %s: not one the platform writes", k)
 			}
@@ -188,6 +222,11 @@ func RoutesFor(id8 string, labels map[string]string, hosts []string) (*RouteFile
 		lb.Servers = append(lb.Servers, FileServer{URL: fmt.Sprintf("http://%s:%d", h, port)})
 	}
 	f.HTTP.Services[svcName] = &FileService{LoadBalancer: lb}
+	for name, m := range f.HTTP.Middlewares {
+		if rr := m.RedirectRegex; rr != nil && (rr.Regex == "" || rr.Replacement == "") {
+			return nil, fmt.Errorf("middleware %s: a redirect without its regex or its replacement", name)
+		}
+	}
 	for name, r := range f.HTTP.Routers {
 		if r.Rule == "" {
 			return nil, fmt.Errorf("router %s has no rule", name)

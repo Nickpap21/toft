@@ -40,6 +40,60 @@ func TestWildcardDomainLabels(t *testing.T) {
 	}
 }
 
+// A name that redirects gets routers and a middleware of its own in place
+// of the serving pair: its own certificate, the path and query kept, and
+// neither basic auth nor the allowlist, which are the target's.
+func TestRedirectLabels(t *testing.T) {
+	const id = "0a1b2c3d-1111-2222-3333-444455556666"
+	ac := service.AccessControl{BasicAuthUser: "u", BasicAuthPassword: "p", IPAllowlist: []string{"10.0.0.0/8"},
+		Redirects: map[string]service.Redirect{
+			"www.example.org": {Target: "example.org", Permanent: true},
+			"old.example.org": {Target: "example.org"},
+		}}
+	l := buildTraefikLabels(id, []string{"example.org", "www.example.org", "old.example.org"}, 8080, ac)
+	const routers, middlewares = "traefik.http.routers.paas-0a1b2c3d-", "traefik.http.middlewares."
+
+	assert.Equal(t, "secure-headers@file,paas-0a1b2c3d-basicauth,paas-0a1b2c3d-ipallow", l[routers+"0.middlewares"], "the target serves behind the whole chain")
+	assert.NotContains(t, l, routers+"1.rule", "a redirecting name has no serving router")
+	assert.NotContains(t, l, routers+"1-http.rule")
+
+	mw := l[routers+"1-redirect-http.middlewares"]
+	require.Regexp(t, `^paas-0a1b2c3d-to-[0-9a-f]{8}$`, mw)
+	assert.Equal(t, "Host(`www.example.org`)", l[routers+"1-redirect.rule"])
+	assert.Equal(t, "websecure", l[routers+"1-redirect.entrypoints"])
+	assert.Equal(t, "letsencrypt", l[routers+"1-redirect.tls.certresolver"], "its own certificate")
+	assert.Equal(t, "secure-headers@file,"+mw, l[routers+"1-redirect.middlewares"], "no basic auth, no allowlist")
+	assert.Equal(t, "Host(`www.example.org`)", l[routers+"1-redirect-http.rule"])
+	assert.Equal(t, "web", l[routers+"1-redirect-http.entrypoints"])
+	assert.Equal(t, "true", l[middlewares+mw+".redirectregex.permanent"])
+	assert.Equal(t, "8080", l["traefik.http.services.paas-svc-0a1b2c3d.loadbalancer.server.port"])
+
+	// Over HTTP or HTTPS, to the same path and query on the target.
+	re := regexp.MustCompile(l[middlewares+mw+".redirectregex.regex"])
+	for _, from := range []string{"http://www.example.org/a/b?c=d", "https://www.example.org/a/b?c=d"} {
+		assert.Equal(t, "https://example.org/a/b?c=d", re.ReplaceAllString(from, l[middlewares+mw+".redirectregex.replacement"]))
+	}
+	assert.Equal(t, "https://example.org/", re.ReplaceAllString("https://www.example.org/", l[middlewares+mw+".redirectregex.replacement"]))
+
+	// A temporary redirect to the same name is another middleware.
+	temporary := l[routers+"2-redirect.middlewares"]
+	assert.NotEqual(t, "secure-headers@file,"+mw, temporary)
+	assert.Equal(t, "false", l[middlewares+strings.TrimPrefix(temporary, "secure-headers@file,")+".redirectregex.permanent"])
+
+	// The middleware is named by what it does: the service's other names
+	// don't change it.
+	alone := buildTraefikLabels(id, []string{"www.example.org", "example.org"}, 8080, ac)
+	assert.Equal(t, mw, alone[routers+"0-redirect-http.middlewares"])
+
+	// A compose stack: each router names the service, and "$" is doubled
+	// for compose's interpolation.
+	route := &deployment.ComposeRoute{Service: "web", Port: 8080, Domains: []string{"example.org", "www.example.org"}, Access: ac}
+	assert.Equal(t, "paas-svc-0a1b2c3d", composeRouteLabels(id, "paas-network", route)[routers+"1-redirect.service"])
+	out, err := composeRouteOverride(id, "", "paas-network", route)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "https://example.org/$${1}")
+}
+
 // Compose interpolates $, so the override doubles it; the stack's container
 // gets the rule with a single $.
 func TestWildcardRuleSurvivesComposeEscaping(t *testing.T) {
