@@ -2724,8 +2724,14 @@ func (noExceptions) GetException(context.Context, string) (*deploypolicy.Excepti
 	return nil, deploypolicy.ErrNotFound
 }
 
-func (noExceptions) SaveLastCheck(context.Context, string, string, string, []deploypolicy.PinnedValue, []deploypolicy.UnreviewedFinding) error {
+func (noExceptions) SaveLastCheck(context.Context, string, *deploypolicy.LastCheck) error {
 	return nil
+}
+
+// GetStoredService: a deploy of a stored compose file records it, which
+// these tests don't look at.
+func (noExceptions) GetStoredService(context.Context, string) (*deploypolicy.StoredService, error) {
+	return nil, deploypolicy.ErrServiceNotFound
 }
 
 // A compose file symlinked out of the repository is never read: the memory

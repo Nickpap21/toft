@@ -73,6 +73,9 @@ type Service struct {
 	// runs are Check now's runs, by service: running, or failed.
 	runs   map[string]ComposeCheckRun
 	runsMu sync.Mutex
+	// allowlistVersion is composespec.AllowlistVersion: a check row of
+	// another reads as not checked.
+	allowlistVersion string
 }
 
 // NewService creates a policy Service in the given mode.
@@ -83,7 +86,7 @@ func NewService(repo Repository, mode Mode, log *zap.Logger) *Service {
 	if mode != ModeWarn {
 		mode = ModeEnforce
 	}
-	return &Service{repo: repo, mode: mode, log: log, now: time.Now, runs: map[string]ComposeCheckRun{}}
+	return &Service{repo: repo, mode: mode, log: log, now: time.Now, runs: map[string]ComposeCheckRun{}, allowlistVersion: composespec.AllowlistVersion()}
 }
 
 // WithHashKey sets the instance's HMAC key, which keys the fingerprints.
@@ -457,6 +460,10 @@ func (s *Service) CheckDeploy(ctx context.Context, in DeployCheck) Decision {
 	ev = s.withKeyGrants(ctx, in.ServiceID, ev)
 	exc := s.exceptionFor(ctx, in.ServiceID)
 	s.repin(ctx, in.ServiceID, exc, ev.violations)
+	if in.ServiceID != "" && in.SourceType == SourceCompose && !in.ComposeFromRepo {
+		// Its domains may have changed TOFT_URL since the last save.
+		s.RecordStored(ctx, in.ServiceID)
+	}
 	return s.decideDeploy(ev, exc)
 }
 
@@ -537,7 +544,12 @@ func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation, u
 			values = append(values, pinned(v))
 		}
 	}
-	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, in.CommitSHA, in.CheckedBy, values, unreviewed); err != nil {
+	source := CheckSourceDeploy
+	if in.CheckedBy != "" {
+		source = CheckSourceCheck
+	}
+	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, &LastCheck{CommitSHA: in.CommitSHA, Source: source, CheckedBy: in.CheckedBy,
+		Values: values, Unreviewed: unreviewed, AllowlistVersion: s.allowlistVersion}); err != nil {
 		s.log.Warn("record the deploy policy check", zap.String("service_id", in.ServiceID), zap.Error(err))
 		return err
 	}
@@ -638,7 +650,7 @@ func (s *Service) storedEval(ctx context.Context, svc *StoredService, keys, conf
 		sourceType:     svc.SourceType,
 		image:          ServiceImage(svc.SourceType, svc.DockerImage, svc.GitRepoURL, svc.RepositoryID),
 		composeContent: svc.ComposeContent,
-		composeRepo:    svc.ComposeRepoURL != "",
+		composeRepo:    svc.fromRepository(),
 		envValues:      values,
 		envKeys:        keys,
 		secrets:        secrets,
@@ -700,13 +712,23 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 		return nil, fmt.Errorf("read the exception: %w", err)
 	}
 	ev := s.storedEval(ctx, svc, envKeys[serviceID], paths[serviceID])
-	d, atDeploy, unreviewed := s.decide(ev, exc, true), ev.atDeploy, ev.unreviewed
-	var last *LastCheck
-	if atDeploy {
-		if last, err = s.repo.GetLastCheck(ctx, serviceID); err != nil && !errors.Is(err, ErrNotFound) {
+	d, atDeploy := s.decide(ev, exc, true), ev.atDeploy
+	var (
+		last       *LastCheck
+		unreviewed []UnreviewedFinding
+		notChecked bool
+	)
+	if svc.SourceType == SourceCompose {
+		row, err := s.repo.GetLastCheck(ctx, serviceID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, fmt.Errorf("read the last deploy check: %w", err)
 		}
-		unreviewed = last.unreviewed()
+		var ok bool
+		unreviewed, ok = s.findings(atDeploy, row)
+		notChecked = !ok
+		if atDeploy {
+			last = repoCheck(row)
+		}
 	}
 	unreviewed = s.withGrants(ctx, serviceID, unreviewed)
 	if unreviewed == nil {
@@ -733,6 +755,7 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 		LastDeployCheck:        last.view(exc),
 		ValuesDigest:           valuesDigest(withLastCheck(append(append([]Violation{}, d.Violations...), d.Allowed...), last)),
 		Unreviewed:             unreviewed,
+		NotChecked:             notChecked,
 		ComposeCheck:           s.composeCheck(serviceID),
 	}, nil
 }
@@ -775,6 +798,10 @@ func (s *Service) Report(ctx context.Context, actorID string) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list deploy checks: %w", err)
 	}
+	grants, err := s.repo.ListReviewGrants(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 
 	report := &Report{Mode: s.mode, GeneratedAt: s.now().UTC(), Services: []ReportEntry{}, Rules: composespec.Rules(), ServicesChecked: len(services)}
 	servers := map[string]bool{}
@@ -784,8 +811,14 @@ func (s *Service) Report(ctx context.Context, actorID string) (*Report, error) {
 		exc := exceptions[svc.ID]
 		d, atDeploy := s.stored(ctx, svc, envKeys[svc.ID], paths[svc.ID], exc)
 		invalid := invalidKeys(envKeys[svc.ID])
-		if len(d.Violations) == 0 && len(d.Allowed) == 0 && !atDeploy && len(invalid) == 0 && exc == nil {
+		unreviewed, checked := s.findings(atDeploy, checks[svc.ID])
+		notChecked := svc.SourceType == SourceCompose && !checked
+		if len(d.Violations) == 0 && len(d.Allowed) == 0 && !atDeploy && len(invalid) == 0 && exc == nil && len(unreviewed) == 0 && !notChecked {
 			continue
+		}
+		unreviewed = matchGrants(unreviewed, grants[svc.ProjectID])
+		if unreviewed == nil {
+			unreviewed = []UnreviewedFinding{}
 		}
 		var (
 			rules     []Rule
@@ -828,9 +861,11 @@ func (s *Service) Report(ctx context.Context, actorID string) (*Report, error) {
 			ComposeCheckedAtDeploy: atDeploy,
 			InvalidEnvKeys:         invalid,
 			AllowedValues:          exc.values(),
+			Unreviewed:             unreviewed,
+			NotChecked:             notChecked,
 		})
 		if atDeploy {
-			report.Services[len(report.Services)-1].LastDeployCheck = checks[svc.ID].view(exc)
+			report.Services[len(report.Services)-1].LastDeployCheck = repoCheck(checks[svc.ID]).view(exc)
 		}
 	}
 	report.ServersChecked = len(servers)
@@ -940,7 +975,7 @@ func (s *Service) currentValues(ctx context.Context, serviceID string) ([]Violat
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("read the last deploy check: %w", err)
 	}
-	return withLastCheck(ev.violations, last), nil
+	return withLastCheck(ev.violations, repoCheck(last)), nil
 }
 
 // approve is what a grant of rules pins: the values of vs for those rules,

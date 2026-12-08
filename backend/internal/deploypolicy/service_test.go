@@ -139,13 +139,46 @@ func (f *fakeRepo) ListLastChecks(context.Context) (map[string]*deploypolicy.Las
 	return f.checks, nil
 }
 
-func (f *fakeRepo) SaveLastCheck(_ context.Context, id, sha, by string, values []deploypolicy.PinnedValue, unreviewed []deploypolicy.UnreviewedFinding) error {
-	source := deploypolicy.CheckSourceDeploy
-	if by != "" {
-		source = deploypolicy.CheckSourceCheck
+func (f *fakeRepo) SaveLastCheck(_ context.Context, id string, c *deploypolicy.LastCheck) error {
+	saved := *c
+	if saved.Unreviewed == nil {
+		saved.Unreviewed = []deploypolicy.UnreviewedFinding{}
 	}
-	f.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, Source: source, CheckedBy: by, Values: values, Unreviewed: unreviewed}
+	f.checks[id] = &saved
 	return nil
+}
+
+// ListInlineStacks ignores environmentID: the fake's services are in one.
+func (f *fakeRepo) ListInlineStacks(_ context.Context, _, staleFor string) ([]string, error) {
+	var ids []string
+	for id, svc := range f.services {
+		if svc.SourceType != deploypolicy.SourceCompose || svc.ComposeRepoURL != "" || svc.RepositoryID != "" {
+			continue
+		}
+		if c := f.checks[id]; staleFor == "" || c == nil || c.Source != deploypolicy.CheckSourceSave || c.AllowlistVersion != staleFor {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (f *fakeRepo) ListReviewStacks(_ context.Context, orgID string) ([]deploypolicy.ReviewStack, error) {
+	var out []deploypolicy.ReviewStack
+	for id, svc := range f.services {
+		if svc.SourceType == deploypolicy.SourceCompose && (orgID == "" || svc.OrgID == orgID) {
+			out = append(out, deploypolicy.ReviewStack{Stack: deploypolicy.ComposeStack{ServiceID: id, Service: svc.Name, ProjectID: svc.ProjectID,
+				OrgID: svc.OrgID, FromRepository: svc.ComposeRepoURL != "" || svc.RepositoryID != ""}, Last: f.checks[id]})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ListReviewGrants(context.Context, string) (map[string][]deploypolicy.KeyGrant, error) {
+	out := map[string][]deploypolicy.KeyGrant{}
+	for _, g := range f.keyGrants {
+		out[g.ProjectID] = append(out[g.ProjectID], g.KeyGrant)
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) ListServiceKeyGrants(_ context.Context, id string) ([]deploypolicy.KeyGrant, error) {

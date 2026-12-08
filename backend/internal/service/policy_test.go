@@ -87,12 +87,15 @@ func (f *fakeRepo) CheckOwnership(_ context.Context, id, orgID string) (bool, er
 type fakePolicy struct {
 	decision deploypolicy.Decision
 	seen     []deploypolicy.SaveCheck
+	recorded []string
 }
 
 func (f *fakePolicy) CheckSave(_ context.Context, in deploypolicy.SaveCheck) deploypolicy.Decision {
 	f.seen = append(f.seen, in)
 	return f.decision
 }
+
+func (f *fakePolicy) RecordStored(_ context.Context, id string) { f.recorded = append(f.recorded, id) }
 
 type fakeOperators map[string]bool
 
@@ -190,6 +193,28 @@ func TestCreate_WarnModeSavesAndReturnsViolations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"policy_violations"`)
 	assert.Contains(t, string(b), `"id":"new"`, "service fields stay at the top level")
+}
+
+// A saved compose stack is recorded for its policy card and Needs you;
+// another service, or a refused save, is not.
+func TestSave_RecordsComposeStacks(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeRepo{}
+	m := NewServiceManager(repo, zap.NewNop())
+	policy := &fakePolicy{}
+	m.WithPolicyChecker(policy)
+
+	_, err := m.Create(ctx, "env-1", "", CreateInput{Name: "web", SourceType: SourceTypeGit})
+	require.NoError(t, err)
+	assert.Empty(t, policy.recorded)
+	_, err = m.Create(ctx, "env-1", "", CreateInput{Name: "web", SourceType: SourceTypeDockerCompose, ComposeContent: "services: {}"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new"}, policy.recorded)
+
+	policy.decision = blockedDecision()
+	_, err = m.Create(ctx, "env-1", "", CreateInput{Name: "web", SourceType: SourceTypeDockerCompose, ComposeContent: "services: {}"})
+	require.Error(t, err)
+	assert.Equal(t, []string{"new"}, policy.recorded)
 }
 
 func TestUpdateConfig_ChecksWithServiceIDAndStoredSourceType(t *testing.T) {

@@ -57,6 +57,9 @@ type ConfigFileSeeder interface {
 // checks are fast feedback; the deploy-time check is the authoritative one.
 type PolicyChecker interface {
 	CheckSave(ctx context.Context, in deploypolicy.SaveCheck) deploypolicy.Decision
+	// RecordStored records a saved compose file stored in Toft for the
+	// policy card and Needs you; anything else is left.
+	RecordStored(ctx context.Context, serviceID string)
 }
 
 // OperatorChecker reports whether a user is an instance operator. Satisfied
@@ -483,6 +486,13 @@ func validateHealthCheck(path string, timeout, retries int, passBelow *int) erro
 // addComposeDefaults gives a new inline stack's compose services without a
 // memory limit their kind's default (D-41). The service is created by then,
 // so an error is logged: the first deploy names the limit to set.
+// recordPolicy records a saved compose stack's allowlist findings.
+func (s *ServiceManager) recordPolicy(ctx context.Context, svc *Service) {
+	if s.policy != nil && svc.SourceType == SourceTypeDockerCompose {
+		s.policy.RecordStored(context.WithoutCancel(ctx), svc.ID)
+	}
+}
+
 func (s *ServiceManager) addComposeDefaults(ctx context.Context, svc *Service, in CreateInput) {
 	src, ok := newInlineStack(svc.ID, svc.Name, in)
 	if s.resources == nil || !ok {
@@ -557,6 +567,7 @@ func (s *ServiceManager) Create(ctx context.Context, environmentID, userID strin
 		return nil, err
 	}
 	s.addComposeDefaults(ctx, svc, input)
+	s.recordPolicy(ctx, svc)
 	s.seedConfigFiles(ctx, svc.ID, input.AddonSlug)
 	s.startSandboxed(ctx, svc, input)
 	return &SavedService{Service: svc, PolicyViolations: warnings, GeneratedSecrets: generated, TemporaryLogin: login}, nil
@@ -817,6 +828,7 @@ func (s *ServiceManager) CreateProjectScoped(ctx context.Context, projectID, use
 		return nil, err
 	}
 	s.addComposeDefaults(ctx, svc, input)
+	s.recordPolicy(ctx, svc)
 	return &SavedService{Service: svc, PolicyViolations: warnings, GeneratedSecrets: generated, TemporaryLogin: login}, nil
 }
 
@@ -859,6 +871,7 @@ func (s *ServiceManager) CreateOrgScoped(ctx context.Context, orgID, userID stri
 		return nil, err
 	}
 	s.addComposeDefaults(ctx, svc, input)
+	s.recordPolicy(ctx, svc)
 	return &SavedService{Service: svc, PolicyViolations: warnings, GeneratedSecrets: generated, TemporaryLogin: login}, nil
 }
 
@@ -1169,6 +1182,7 @@ func (s *ServiceManager) UpdateConfig(ctx context.Context, id string, input Upda
 	if err := s.readIsolation(ctx, svc); err != nil {
 		return nil, err
 	}
+	s.recordPolicy(ctx, svc)
 	return &SavedService{Service: svc, PolicyViolations: warnings}, nil
 }
 

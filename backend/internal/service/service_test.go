@@ -125,6 +125,12 @@ func (r exceptionRepo) GetException(context.Context, string) (*deploypolicy.Exce
 	return r.exc, nil
 }
 
+// GetStoredService: a saved compose stack is recorded, which these tests
+// don't look at.
+func (exceptionRepo) GetStoredService(context.Context, string) (*deploypolicy.StoredService, error) {
+	return nil, deploypolicy.ErrServiceNotFound
+}
+
 func TestUpdateConfig_ClearingTheMemoryLimit(t *testing.T) {
 	passed := time.Now().Add(-24 * time.Hour)
 	for name, exc := range map[string]*deploypolicy.Exception{

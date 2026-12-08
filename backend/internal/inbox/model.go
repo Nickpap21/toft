@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 )
 
 var (
@@ -57,6 +59,10 @@ type Item struct {
 	// An agent's request waiting for a person (D-100).
 	ApprovalID string     `json:"approval_id,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	// Compose stacks the allowlist hasn't reviewed, and the instance's
+	// policy mode.
+	Stacks     []deploypolicy.ComposeStack `json:"stacks,omitempty"`
+	PolicyMode string                      `json:"policy_mode,omitempty"`
 	// Severity orders Needs you (D-140): problem, waiting, warning, request.
 	Severity string `json:"severity"`
 	// Snoozes: marking it done puts it off for snoozeFor; SnoozedUntil is
@@ -83,7 +89,7 @@ const snoozeFor = 7 * 24 * time.Hour
 // has happened, and is done once a person has dealt with it.
 func snoozes(kind string) bool {
 	switch kind {
-	case "no_backup", "no_watchdog", "kit_out_of_date", "exposed_tool", "setup_login", "https_redeploy", "alert":
+	case "no_backup", "no_watchdog", "kit_out_of_date", "exposed_tool", "setup_login", "https_redeploy", "alert", "compose_unreviewed":
 		return true
 	}
 	return false

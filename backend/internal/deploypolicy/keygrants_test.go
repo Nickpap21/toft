@@ -38,6 +38,7 @@ func TestComposeKeyGrant(t *testing.T) {
 	repo.services["b1"] = dnsService("b1", "pb", "1.1.1.1")
 	svc := keyGrantService(repo)
 	ctx := context.Background()
+	svc.RecordStale(ctx) // as the panel's start does
 
 	p, err := svc.ServicePolicy(ctx, "member", "org-a", "a1")
 	require.NoError(t, err)
@@ -98,6 +99,7 @@ func TestGrantComposeKeyRefusals(t *testing.T) {
 		ComposeContent: "services:\n  web:\n    image: nginx\n    mem_limit: 64m\n    dns: [\"${SECRET_DNS}\"]\n    restart: sometimes\n"}
 	svc := keyGrantService(repo)
 	ctx := context.Background()
+	svc.RecordStale(ctx) // as the panel's start does
 	grant := func(project, service, field, value, reason string) error {
 		_, err := svc.GrantComposeKey(ctx, "op", project, deploypolicy.KeyGrantInput{ServiceID: service, Field: field, Value: value, Reason: reason})
 		return err
@@ -147,6 +149,7 @@ func TestComposeKeyGrantStaleAndUnreadable(t *testing.T) {
 	repo.services["a1"] = dnsService("a1", "pa", "1.1.1.1")
 	svc := keyGrantService(repo)
 	ctx := context.Background()
+	svc.RecordStale(ctx) // as the panel's start does
 	p, err := svc.ServicePolicy(ctx, "op", "", "a1")
 	require.NoError(t, err)
 	f := p.Unreviewed[0]

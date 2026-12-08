@@ -122,6 +122,7 @@ func (s *ServiceManager) CreateWithProject(ctx context.Context, orgID, userID st
 		return nil, nil, err
 	}
 	s.addComposeDefaults(ctx, svc, input)
+	s.recordPolicy(ctx, svc)
 	s.seedConfigFiles(ctx, svc.ID, input.AddonSlug)
 	s.startSandboxed(ctx, svc, input)
 	return created, &SavedService{Service: svc, PolicyViolations: warnings, GeneratedSecrets: generated, TemporaryLogin: login}, nil

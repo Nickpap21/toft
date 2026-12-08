@@ -751,3 +751,15 @@ func TestGrantValuesDontDependOnTheCheckout(t *testing.T) {
 		}
 	}
 }
+
+// A change to the key table changes AllowlistVersion: rows checked before
+// it read as not checked since the upgrade.
+func TestAllowlistVersionFollowsTheTable(t *testing.T) {
+	v := AllowlistVersion()
+	assert.Len(t, v, 64)
+	assert.Equal(t, v, AllowlistVersion(), "stable")
+	old := keyTable["services.*.dns"]
+	t.Cleanup(func() { keyTable["services.*.dns"] = old })
+	keyTable["services.*.dns"] = classOpen
+	assert.NotEqual(t, v, AllowlistVersion())
+}

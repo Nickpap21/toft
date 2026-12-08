@@ -29,7 +29,7 @@ const EnvURL = "TOFT_TEST_DATABASE_URL"
 // ponytail: one database per test (~0.6 s each to apply the schema) keeps
 // the conversions, which scan whole tables, apart from each other's rows;
 // clone a template database per test if the count makes it slow.
-func New(t *testing.T) *pgxpool.Pool {
+func New(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv(EnvURL)
 	if url == "" {
@@ -78,7 +78,7 @@ func New(t *testing.T) *pgxpool.Pool {
 }
 
 // drop removes the test's database; FORCE ends connections still open.
-func drop(t *testing.T, url, name string) {
+func drop(t testing.TB, url, name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, url)

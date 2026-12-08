@@ -1002,13 +1002,14 @@ type ServiceConfigFile struct {
 }
 
 type ServiceDeployPolicyCheck struct {
-	ServiceID  pgtype.UUID        `json:"service_id"`
-	CommitSha  string             `json:"commit_sha"`
-	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
-	Violations []byte             `json:"violations"`
-	Unreviewed []byte             `json:"unreviewed"`
-	Source     string             `json:"source"`
-	CheckedBy  pgtype.UUID        `json:"checked_by"`
+	ServiceID        pgtype.UUID        `json:"service_id"`
+	CommitSha        string             `json:"commit_sha"`
+	CheckedAt        pgtype.Timestamptz `json:"checked_at"`
+	Violations       []byte             `json:"violations"`
+	Unreviewed       []byte             `json:"unreviewed"`
+	Source           string             `json:"source"`
+	CheckedBy        pgtype.UUID        `json:"checked_by"`
+	AllowlistVersion *string            `json:"allowlist_version"`
 }
 
 type ServiceDeployPolicyException struct {

@@ -664,12 +664,18 @@ CREATE TABLE IF NOT EXISTS service_deploy_policy_checks (
     commit_sha TEXT        NOT NULL DEFAULT '',
     checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     violations JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(violations) = 'array'),
-    -- The compose allowlist's findings an operator can allow for the
-    -- project (0091): {key, fingerprint, service, field, value, message}.
-    unreviewed JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(unreviewed) = 'array'),
-    -- What ran the check (0092): a deploy, or Check now by checked_by.
-    source     TEXT        NOT NULL DEFAULT 'deploy' CHECK (source IN ('deploy', 'check')),
-    checked_by UUID        REFERENCES users(id) ON DELETE SET NULL
+    -- The compose allowlist's findings (0091): {key, fingerprint, service,
+    -- field, value, message}. NULL (0093): no release with the allowlist
+    -- has checked the stack (a row from before it).
+    unreviewed JSONB       CHECK (jsonb_typeof(unreviewed) = 'array'),
+    -- What ran the check (0092): a deploy, Check now by checked_by, or
+    -- (0093) a save of a compose file stored in Toft or of its variables,
+    -- or the panel's start.
+    source     TEXT        NOT NULL DEFAULT 'deploy' CHECK (source IN ('deploy', 'check', 'save')),
+    checked_by UUID        REFERENCES users(id) ON DELETE SET NULL,
+    -- composespec.AllowlistVersion of the release that checked it (0093);
+    -- another (or NULL) reads as not checked since the upgrade.
+    allowlist_version TEXT
 );
 
 -- A project's allowance to use a compose key the allowlist hasn't reviewed

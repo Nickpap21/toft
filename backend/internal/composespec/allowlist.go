@@ -3,6 +3,8 @@ package composespec
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -554,3 +556,23 @@ func yamlName(f reflect.StructField) string {
 // GrantKey reports whether key is a row of the allowlist an operator can
 // allow for a project (services.*.dns).
 func GrantKey(key string) bool { return keyTable[key] == classGrant }
+
+// valuesRevision is unreviewedValues' revision: bump it with any change to
+// what that function accepts, so AllowlistVersion changes with it.
+const valuesRevision = "1"
+
+// AllowlistVersion identifies what Unreviewed finds: a hash of keyTable and
+// valuesRevision. A check recorded under another version is out of date.
+func AllowlistVersion() string {
+	keys := make([]string, 0, len(keyTable))
+	for k := range keyTable {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	fmt.Fprintf(h, "values %s\n", valuesRevision)
+	for _, k := range keys {
+		fmt.Fprintf(h, "%s %d\n", k, keyTable[k])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

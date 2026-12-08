@@ -132,6 +132,11 @@ func (s *Service) withGrants(ctx context.Context, serviceID string, fs []Unrevie
 		s.log.Warn("read the project's compose key grants; checking without them", zap.String("service_id", serviceID), zap.Error(err))
 		return fs
 	}
+	return matchGrants(fs, grants)
+}
+
+// matchGrants gives each finding the grant of grants that allows it.
+func matchGrants(fs []UnreviewedFinding, grants []KeyGrant) []UnreviewedFinding {
 	for i := range fs {
 		for j := range grants {
 			g := &grants[j]
@@ -254,13 +259,11 @@ func (s *Service) currentFindings(ctx context.Context, svc *StoredService) ([]Un
 		return ev.unreviewed, nil
 	}
 	last, err := s.repo.GetLastCheck(ctx, svc.ID)
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("read the last deploy check: %w", err)
 	}
-	return last.Unreviewed, nil
+	fs, _ := s.findings(true, last)
+	return fs, nil
 }
 
 // RevokeComposeKey removes a project's grant, audited with its key, value
