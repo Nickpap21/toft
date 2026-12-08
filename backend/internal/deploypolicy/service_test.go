@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,9 @@ type fakeRepo struct {
 	paths      map[string][]string
 	checks     map[string]*deploypolicy.LastCheck
 	getErr     error
+
+	keyGrants []projectGrant
+	grantsErr error
 
 	grants  []deploypolicy.Grant
 	revokes []string
@@ -135,9 +139,62 @@ func (f *fakeRepo) ListLastChecks(context.Context) (map[string]*deploypolicy.Las
 	return f.checks, nil
 }
 
-func (f *fakeRepo) SaveLastCheck(_ context.Context, id, sha string, values []deploypolicy.PinnedValue) error {
-	f.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, Values: values}
+func (f *fakeRepo) SaveLastCheck(_ context.Context, id, sha string, values []deploypolicy.PinnedValue, unreviewed []deploypolicy.UnreviewedFinding) error {
+	f.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, Values: values, Unreviewed: unreviewed}
 	return nil
+}
+
+func (f *fakeRepo) ListServiceKeyGrants(_ context.Context, id string) ([]deploypolicy.KeyGrant, error) {
+	if f.grantsErr != nil {
+		return nil, f.grantsErr
+	}
+	svc, ok := f.services[id]
+	if !ok {
+		return nil, nil
+	}
+	var out []deploypolicy.KeyGrant
+	for _, g := range f.keyGrants {
+		if g.ProjectID == svc.ProjectID {
+			out = append(out, g.KeyGrant)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ListProjectKeyGrants(_ context.Context, projectID string, _ time.Time, _ string, limit int) ([]deploypolicy.KeyGrant, error) {
+	out := []deploypolicy.KeyGrant{}
+	for _, g := range f.keyGrants {
+		if g.ProjectID == projectID && len(out) < limit {
+			out = append(out, g.KeyGrant)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) CreateKeyGrant(_ context.Context, g deploypolicy.NewKeyGrant) (*deploypolicy.KeyGrant, error) {
+	for _, k := range f.keyGrants {
+		if k.ProjectID == g.ProjectID && k.Key == g.Key && k.Fingerprint == g.Fingerprint {
+			return nil, deploypolicy.ErrKeyGrantExists
+		}
+	}
+	kg := deploypolicy.KeyGrant{ID: fmt.Sprintf("grant-%d", len(f.keyGrants)+1), Key: g.Key, Value: g.Value, Reason: g.Reason, GrantedBy: g.ActorID, Fingerprint: g.Fingerprint}
+	f.keyGrants = append(f.keyGrants, projectGrant{ProjectID: g.ProjectID, KeyGrant: kg})
+	return &kg, nil
+}
+
+func (f *fakeRepo) RevokeKeyGrant(_ context.Context, projectID, grantID, _, _ string) error {
+	for i, g := range f.keyGrants {
+		if g.ProjectID == projectID && g.ID == grantID {
+			f.keyGrants = slices.Delete(f.keyGrants, i, i+1)
+			return nil
+		}
+	}
+	return deploypolicy.ErrKeyGrantNotFound
+}
+
+type projectGrant struct {
+	ProjectID string
+	deploypolicy.KeyGrant
 }
 
 type fakeOperators map[string]bool
