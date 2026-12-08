@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -69,6 +70,9 @@ type Service struct {
 	appNetworks composespec.AppNetworkPolicy
 	// hashKey is the instance's HMAC key, for the fingerprints (D-126).
 	hashKey []byte
+	// runs are Check now's runs, by service: running, or failed.
+	runs   map[string]ComposeCheckRun
+	runsMu sync.Mutex
 }
 
 // NewService creates a policy Service in the given mode.
@@ -79,7 +83,7 @@ func NewService(repo Repository, mode Mode, log *zap.Logger) *Service {
 	if mode != ModeWarn {
 		mode = ModeEnforce
 	}
-	return &Service{repo: repo, mode: mode, log: log, now: time.Now}
+	return &Service{repo: repo, mode: mode, log: log, now: time.Now, runs: map[string]ComposeCheckRun{}}
 }
 
 // WithHashKey sets the instance's HMAC key, which keys the fingerprints.
@@ -510,19 +514,22 @@ func (s *Service) CheckComposeRepo(ctx context.Context, in RepoCheck) Decision {
 		ev.warnings = append(ev.warnings, ws...)
 	}
 	ev.violations = finish(ev.violations, secrets, "", s.hashKey)
-	s.saveCheck(ctx, in, ev.violations, ev.unreviewed)
+	saveErr := s.saveCheck(ctx, in, ev.violations, ev.unreviewed)
 	ev = s.withKeyGrants(ctx, in.ServiceID, ev)
 	exc := s.exceptionFor(ctx, in.ServiceID)
 	s.repin(ctx, in.ServiceID, exc, ev.violations)
-	return s.decideDeploy(ev, exc)
+	d := s.decideDeploy(ev, exc)
+	d.SaveErr = saveErr
+	return d
 }
 
 // saveCheck keeps the check's violations of grantable rules and its
 // allowlist findings, for an operator to approve (the file is only read at
-// deploy). A failure is logged: the deploy goes on, checked as always.
-func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation, unreviewed []UnreviewedFinding) {
+// deploy). A failure is logged and returned: the deploy goes on, checked
+// as always.
+func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation, unreviewed []UnreviewedFinding) error {
 	if in.ServiceID == "" {
-		return
+		return nil
 	}
 	values := []PinnedValue{}
 	for _, v := range vs {
@@ -530,9 +537,11 @@ func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation, u
 			values = append(values, pinned(v))
 		}
 	}
-	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, in.CommitSHA, values, unreviewed); err != nil {
+	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, in.CommitSHA, in.CheckedBy, values, unreviewed); err != nil {
 		s.log.Warn("record the deploy policy check", zap.String("service_id", in.ServiceID), zap.Error(err))
+		return err
 	}
+	return nil
 }
 
 // SaveCheck is a service configuration about to be saved.
@@ -724,6 +733,7 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 		LastDeployCheck:        last.view(exc),
 		ValuesDigest:           valuesDigest(withLastCheck(append(append([]Violation{}, d.Violations...), d.Allowed...), last)),
 		Unreviewed:             unreviewed,
+		ComposeCheck:           s.composeCheck(serviceID),
 	}, nil
 }
 

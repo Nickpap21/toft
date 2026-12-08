@@ -1007,6 +1007,8 @@ type ServiceDeployPolicyCheck struct {
 	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
 	Violations []byte             `json:"violations"`
 	Unreviewed []byte             `json:"unreviewed"`
+	Source     string             `json:"source"`
+	CheckedBy  pgtype.UUID        `json:"checked_by"`
 }
 
 type ServiceDeployPolicyException struct {

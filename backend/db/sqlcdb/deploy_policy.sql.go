@@ -34,17 +34,24 @@ func (q *Queries) DeleteComposeKeyGrant(ctx context.Context, arg DeleteComposeKe
 }
 
 const getPolicyCheck = `-- name: GetPolicyCheck :one
-SELECT commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks WHERE service_id = $1
+SELECT c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
+WHERE c.service_id = $1
 `
 
 type GetPolicyCheckRow struct {
-	CommitSha  string             `json:"commit_sha"`
-	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
-	Violations []byte             `json:"violations"`
-	Unreviewed []byte             `json:"unreviewed"`
+	CommitSha     string             `json:"commit_sha"`
+	CheckedAt     pgtype.Timestamptz `json:"checked_at"`
+	Violations    []byte             `json:"violations"`
+	Unreviewed    []byte             `json:"unreviewed"`
+	Source        string             `json:"source"`
+	CheckedBy     string             `json:"checked_by"`
+	CheckedByName string             `json:"checked_by_name"`
 }
 
-// The last deploy-time check of a service's compose file from a repository.
+// The last check of a service's compose file from a repository: a deploy's,
+// or Check now's.
 func (q *Queries) GetPolicyCheck(ctx context.Context, serviceID pgtype.UUID) (GetPolicyCheckRow, error) {
 	row := q.db.QueryRow(ctx, getPolicyCheck, serviceID)
 	var i GetPolicyCheckRow
@@ -53,6 +60,9 @@ func (q *Queries) GetPolicyCheck(ctx context.Context, serviceID pgtype.UUID) (Ge
 		&i.CheckedAt,
 		&i.Violations,
 		&i.Unreviewed,
+		&i.Source,
+		&i.CheckedBy,
+		&i.CheckedByName,
 	)
 	return i, err
 }
@@ -252,15 +262,20 @@ func (q *Queries) InsertComposeKeyGrant(ctx context.Context, arg InsertComposeKe
 }
 
 const listPolicyChecks = `-- name: ListPolicyChecks :many
-SELECT service_id::text AS service_id, commit_sha, checked_at, violations, unreviewed FROM service_deploy_policy_checks
+SELECT c.service_id::text AS service_id, c.commit_sha, c.checked_at, c.violations, c.unreviewed, c.source,
+       COALESCE(c.checked_by::text, '')::text AS checked_by, COALESCE(u.name, '')::text AS checked_by_name
+FROM service_deploy_policy_checks c LEFT JOIN users u ON u.id = c.checked_by
 `
 
 type ListPolicyChecksRow struct {
-	ServiceID  string             `json:"service_id"`
-	CommitSha  string             `json:"commit_sha"`
-	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
-	Violations []byte             `json:"violations"`
-	Unreviewed []byte             `json:"unreviewed"`
+	ServiceID     string             `json:"service_id"`
+	CommitSha     string             `json:"commit_sha"`
+	CheckedAt     pgtype.Timestamptz `json:"checked_at"`
+	Violations    []byte             `json:"violations"`
+	Unreviewed    []byte             `json:"unreviewed"`
+	Source        string             `json:"source"`
+	CheckedBy     string             `json:"checked_by"`
+	CheckedByName string             `json:"checked_by_name"`
 }
 
 func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, error) {
@@ -278,6 +293,9 @@ func (q *Queries) ListPolicyChecks(ctx context.Context) ([]ListPolicyChecksRow, 
 			&i.CheckedAt,
 			&i.Violations,
 			&i.Unreviewed,
+			&i.Source,
+			&i.CheckedBy,
+			&i.CheckedByName,
 		); err != nil {
 			return nil, err
 		}
@@ -570,11 +588,11 @@ func (q *Queries) RepinPolicyValues(ctx context.Context, arg RepinPolicyValuesPa
 }
 
 const upsertPolicyCheck = `-- name: UpsertPolicyCheck :exec
-INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed)
-VALUES ($1, $2, NOW(), $3, $4)
+INSERT INTO service_deploy_policy_checks (service_id, commit_sha, checked_at, violations, unreviewed, source, checked_by)
+VALUES ($1, $2, NOW(), $3, $4, CASE WHEN $5::uuid IS NULL THEN 'deploy' ELSE 'check' END, $5::uuid)
 ON CONFLICT (service_id) DO UPDATE
 SET commit_sha = EXCLUDED.commit_sha, checked_at = EXCLUDED.checked_at, violations = EXCLUDED.violations,
-    unreviewed = EXCLUDED.unreviewed
+    unreviewed = EXCLUDED.unreviewed, source = EXCLUDED.source, checked_by = EXCLUDED.checked_by
 `
 
 type UpsertPolicyCheckParams struct {
@@ -582,14 +600,17 @@ type UpsertPolicyCheckParams struct {
 	CommitSha  string      `json:"commit_sha"`
 	Violations []byte      `json:"violations"`
 	Unreviewed []byte      `json:"unreviewed"`
+	CheckedBy  pgtype.UUID `json:"checked_by"`
 }
 
+// checked_by is NULL for a deploy's check.
 func (q *Queries) UpsertPolicyCheck(ctx context.Context, arg UpsertPolicyCheckParams) error {
 	_, err := q.db.Exec(ctx, upsertPolicyCheck,
 		arg.ServiceID,
 		arg.CommitSha,
 		arg.Violations,
 		arg.Unreviewed,
+		arg.CheckedBy,
 	)
 	return err
 }

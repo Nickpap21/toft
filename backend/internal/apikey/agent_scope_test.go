@@ -75,6 +75,7 @@ func TestAgentsNeverReachPeoplesWrites(t *testing.T) {
 		{http.MethodPatch, "/api/v1/projects/:projectID/issues/:issueNumber"},
 		{http.MethodDelete, "/api/v1/projects/:projectID/issues/:issueNumber/comments/:commentID"},
 		{http.MethodPost, "/api/v1/services/:serviceID/deploy-policy/exceptions"},
+		{http.MethodPost, "/api/v1/services/:serviceID/deploy-policy/check"},
 		{http.MethodPut, "/api/v1/agents/policy"},
 		{http.MethodPut, "/api/v1/agents/policy/projects/:projectID"},
 		{http.MethodPost, "/api/v1/agents/approvals/:approvalID/approve"},
