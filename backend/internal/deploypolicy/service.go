@@ -58,6 +58,7 @@ type Service struct {
 	mode      Mode
 	operators OperatorChecker
 	ownership OwnershipChecker
+	projects  OwnershipChecker
 	env       EnvProvider
 	log       *zap.Logger
 	now       func() time.Time
@@ -90,6 +91,10 @@ func (s *Service) WithOperatorChecker(c OperatorChecker) *Service { s.operators 
 
 // WithOwnershipChecker lets workspace members read their services' policy.
 func (s *Service) WithOwnershipChecker(c OwnershipChecker) *Service { s.ownership = c; return s }
+
+// WithProjectOwnership lets workspace members read their projects' compose
+// key grants. Satisfied by project.Service.
+func (s *Service) WithProjectOwnership(c OwnershipChecker) *Service { s.projects = c; return s }
 
 // WithEnvProvider lets saved compose files be interpolated with the
 // service's env vars (save time, the service view and the report), and tells
@@ -181,6 +186,9 @@ type subject struct {
 type evaluation struct {
 	violations []Violation
 	warnings   []string
+	// unreviewed are the compose allowlist's findings, without grants
+	// (withKeyGrants gives them theirs).
+	unreviewed []UnreviewedFinding
 	// atDeploy: part of the configuration (a compose file from a repository)
 	// can only be checked at deploy time.
 	atDeploy bool
@@ -233,7 +241,7 @@ func (s *Service) evaluate(ctx context.Context, sub subject) evaluation {
 				}
 				ev.violations = append(ev.violations, v)
 			}
-			ev.warnings = unreviewedWarnings(ctx, src)
+			ev.unreviewed = s.unreviewed(composespec.Unreviewed(ctx, src), sub.secrets)
 		}
 	} else {
 		ev.warnings = invalidKeyWarnings(sub.envKeys)
@@ -245,18 +253,6 @@ func (s *Service) evaluate(ctx context.Context, sub subject) evaluation {
 	}
 	ev.violations = finish(ev.violations, sub.secrets, sub.image, s.hashKey)
 	return ev
-}
-
-// unreviewedWarnings are the keys the compose allowlist would refuse. It
-// only reports them for one release
-// (private/plans/2026-12-02-compose-allowlist.md section 6), so they are
-// warnings: the deploy log shows them.
-func unreviewedWarnings(ctx context.Context, src composespec.Source) []string {
-	var ws []string
-	for _, v := range composespec.Unreviewed(ctx, src) {
-		ws = append(ws, "compose allowlist, not enforced yet: "+v.String())
-	}
-	return ws
 }
 
 // listPosition is a list index in a field: services.web.volumes[2].
@@ -454,6 +450,7 @@ func (s *Service) CheckDeploy(ctx context.Context, in DeployCheck) Decision {
 		preDeploy:      in.PreDeployCommands,
 		memory:         in.Memory,
 	})
+	ev = s.withKeyGrants(ctx, in.ServiceID, ev)
 	exc := s.exceptionFor(ctx, in.ServiceID)
 	s.repin(ctx, in.ServiceID, exc, ev.violations)
 	return s.decideDeploy(ev, exc)
@@ -493,6 +490,7 @@ func (s *Service) repin(ctx context.Context, serviceID string, exc *Exception, v
 // vars alone, and files it includes from its directory read that .env.
 func (s *Service) CheckComposeRepo(ctx context.Context, in RepoCheck) Decision {
 	values, _ := splitEnv(in.EnvVars)
+	secrets := s.deploySecrets(ctx, in.ServiceID, values)
 	scan, err := composespec.ScanRepo(in.RepoDir)
 	ev := evaluation{violations: scan}
 	if err != nil {
@@ -504,24 +502,25 @@ func (s *Service) CheckComposeRepo(ctx context.Context, in RepoCheck) Decision {
 		src.AppNetworks = s.appNetworks
 		ev.violations, ev.services, ev.fileMB, ev.deployLimits = composespec.InspectLimits(ctx, src)
 		in.Memory = withFileLimits(in.Memory, ev.fileMB)
-		ev.warnings = unreviewedWarnings(ctx, src)
+		ev.unreviewed = s.unreviewed(composespec.Unreviewed(ctx, src), secrets)
 	}
 	if in.Memory != nil {
 		vs, ws := resources.CheckMemory(*in.Memory, s.now())
 		ev.violations = append(ev.violations, vs...)
 		ev.warnings = append(ev.warnings, ws...)
 	}
-	ev.violations = finish(ev.violations, s.deploySecrets(ctx, in.ServiceID, values), "", s.hashKey)
-	s.saveCheck(ctx, in, ev.violations)
+	ev.violations = finish(ev.violations, secrets, "", s.hashKey)
+	s.saveCheck(ctx, in, ev.violations, ev.unreviewed)
+	ev = s.withKeyGrants(ctx, in.ServiceID, ev)
 	exc := s.exceptionFor(ctx, in.ServiceID)
 	s.repin(ctx, in.ServiceID, exc, ev.violations)
 	return s.decideDeploy(ev, exc)
 }
 
-// saveCheck keeps the check's violations of grantable rules, for an
-// operator to approve (the file is only read at deploy). A failure is
-// logged: the deploy goes on, checked as always.
-func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation) {
+// saveCheck keeps the check's violations of grantable rules and its
+// allowlist findings, for an operator to approve (the file is only read at
+// deploy). A failure is logged: the deploy goes on, checked as always.
+func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation, unreviewed []UnreviewedFinding) {
 	if in.ServiceID == "" {
 		return
 	}
@@ -531,7 +530,7 @@ func (s *Service) saveCheck(ctx context.Context, in RepoCheck, vs []Violation) {
 			values = append(values, pinned(v))
 		}
 	}
-	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, in.CommitSHA, values); err != nil {
+	if err := s.repo.SaveLastCheck(ctx, in.ServiceID, in.CommitSHA, values, unreviewed); err != nil {
 		s.log.Warn("record the deploy policy check", zap.String("service_id", in.ServiceID), zap.Error(err))
 	}
 }
@@ -574,6 +573,7 @@ func (s *Service) CheckSave(ctx context.Context, in SaveCheck) Decision {
 		saveTime:       true,
 		memory:         in.Memory,
 	})
+	ev = s.withKeyGrants(ctx, in.ServiceID, ev)
 	return s.decide(ev, s.exceptionFor(ctx, in.ServiceID), false)
 }
 
@@ -690,12 +690,18 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("read the exception: %w", err)
 	}
-	d, atDeploy := s.stored(ctx, svc, envKeys[serviceID], paths[serviceID], exc)
+	ev := s.storedEval(ctx, svc, envKeys[serviceID], paths[serviceID])
+	d, atDeploy, unreviewed := s.decide(ev, exc, true), ev.atDeploy, ev.unreviewed
 	var last *LastCheck
 	if atDeploy {
 		if last, err = s.repo.GetLastCheck(ctx, serviceID); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, fmt.Errorf("read the last deploy check: %w", err)
 		}
+		unreviewed = last.unreviewed()
+	}
+	unreviewed = s.withGrants(ctx, serviceID, unreviewed)
+	if unreviewed == nil {
+		unreviewed = []UnreviewedFinding{}
 	}
 
 	invalid := invalidKeys(envKeys[serviceID])
@@ -717,6 +723,7 @@ func (s *Service) ServicePolicy(ctx context.Context, actorID, orgID, serviceID s
 		ComposeServices:        d.ComposeServices,
 		LastDeployCheck:        last.view(exc),
 		ValuesDigest:           valuesDigest(withLastCheck(append(append([]Violation{}, d.Violations...), d.Allowed...), last)),
+		Unreviewed:             unreviewed,
 	}, nil
 }
 

@@ -950,6 +950,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectID}/compose-key-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The compose keys a project may use at a value an operator allowed, newest first
+         * @description Members of the project's workspace and instance operators. A grant whose key is no longer one an operator allows is `stale` and allows nothing.
+         */
+        get: operations["listComposeKeyGrants"];
+        put?: never;
+        /**
+         * Allow the project a compose key at the value a service of it has; instance operators only, with the password proof
+         * @description Needs X-Toft-Reauth (403 reauth_required without it; session_required for an API key). The value is the one the service has at `field` now (the service policy's `unreviewed`): its saved compose file, or for one from a repository what its last deploy found. Every service of the project with that value at that key is then allowed it, previews included. 409 values_changed when the value is no longer the one sent, not_grantable when nothing at `field` can be allowed, grant_exists when the project already allows it. Recorded in the audit log.
+         */
+        post: operations["grantComposeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectID}/compose-key-grants/{grantID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectID: components["parameters"]["ProjectID"];
+                grantID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a project's compose key grant; instance operators only, with the password proof
+         * @description Needs X-Toft-Reauth. Recorded in the audit log with the key, the value and the reason.
+         */
+        delete: operations["revokeComposeKeyGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectID}/previews": {
         parameters: {
             query?: never;
@@ -9766,6 +9815,42 @@ export interface components {
             last_deploy_check: components["schemas"]["DeployCheck"] | null;
             /** @description Names the values a grant would approve now. A grant sends it back, so it approves what the operator saw. */
             values_digest: string;
+            /** @description What the compose allowlist hasn't reviewed in the service's compose file (for one from a repository, its last deploy's), each with the project's grant that allows it. Reported only, not enforced yet. */
+            unreviewed: components["schemas"]["UnreviewedFinding"][];
+        };
+        UnreviewedFinding: {
+            rule: string;
+            service?: string;
+            field: string;
+            /** @description The allowlist's row (services.*.dns) when an operator can allow it for the project; absent otherwise. */
+            key?: string;
+            /** @description The value Docker runs, as canonical JSON, secrets redacted. */
+            value?: string;
+            message: string;
+            grant: components["schemas"]["ComposeKeyGrant"] | null;
+        };
+        ComposeKeyGrant: {
+            id: string;
+            key: string;
+            /** @description Canonical JSON. */
+            value: string;
+            reason: string;
+            /** @description Empty once the user is deleted. */
+            granted_by: string;
+            granted_by_name: string;
+            granted_by_email: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The key is no longer one an operator allows, so the grant allows nothing. */
+            stale: boolean;
+        };
+        GrantComposeKeyInput: {
+            service_id: string;
+            /** @description The finding's `field` (services.web.dns). */
+            field: string;
+            /** @description The finding's `value`, as the operator saw it. */
+            value: string;
+            reason: string;
         };
         GrantExceptionInput: {
             allowed_rules: string[];
@@ -12886,6 +12971,102 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listComposeKeyGrants: {
+        parameters: {
+            query?: {
+                /** @description Items per page: 50 by default, 200 at most. */
+                limit?: number;
+                /** @description Where the previous page ended, from its `next`; the first page without it. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ComposeKeyGrant"][];
+                        /** @description The cursor of the next page, as ?cursor=; absent on the last page. */
+                        next?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    grantComposeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantComposeKeyInput"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ComposeKeyGrant"];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeComposeKeyGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectID: components["parameters"]["ProjectID"];
+                grantID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RevokeExceptionInput"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

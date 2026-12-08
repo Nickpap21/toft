@@ -1909,6 +1909,105 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectID}/compose-key-grants:
+    parameters:
+      - $ref: '#/components/parameters/ProjectID'
+    get:
+      tags: [Deploy policy]
+      operationId: listComposeKeyGrants
+      summary: The compose keys a project may use at a value an operator allowed, newest first
+      description: Members of the project's workspace and instance operators. A grant whose key is no longer one an operator allows is `stale` and allows nothing.
+      parameters:
+        - description: 'Items per page: 50 by default, 200 at most.'
+          in: query
+          name: limit
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/ComposeKeyGrant'
+                    type: array
+                  next:
+                    description: The cursor of the next page, as ?cursor=; absent on the last page.
+                    type: string
+                required: [data]
+                type: object
+          description: OK.
+        "400":
+          $ref: '#/components/responses/Problem'
+        "404":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      tags: [Deploy policy]
+      operationId: grantComposeKey
+      summary: Allow the project a compose key at the value a service of it has; instance operators only, with the password proof
+      description: 'Needs X-Toft-Reauth (403 reauth_required without it; session_required for an API key). The value is the one the service has at `field` now (the service policy''s `unreviewed`): its saved compose file, or for one from a repository what its last deploy found. Every service of the project with that value at that key is then allowed it, previews included. 409 values_changed when the value is no longer the one sent, not_grantable when nothing at `field` can be allowed, grant_exists when the project already allows it. Recorded in the audit log.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantComposeKeyInput'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ComposeKeyGrant'
+                required: [data]
+                type: object
+          description: Created.
+        "400":
+          $ref: '#/components/responses/Problem'
+        "403":
+          $ref: '#/components/responses/Problem'
+        "404":
+          $ref: '#/components/responses/Problem'
+        "409":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/projects/{projectID}/compose-key-grants/{grantID}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectID'
+      - name: grantID
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [Deploy policy]
+      operationId: revokeComposeKeyGrant
+      summary: Remove a project's compose key grant; instance operators only, with the password proof
+      description: Needs X-Toft-Reauth. Recorded in the audit log with the key, the value and the reason.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeExceptionInput'
+        required: false
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: '#/components/responses/Problem'
+        "403":
+          $ref: '#/components/responses/Problem'
+        "404":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /api/v1/projects/{projectID}/previews:
     parameters:
       - $ref: '#/components/parameters/ProjectID'
@@ -18711,7 +18810,7 @@ components:
           type: string
     ServicePolicy:
       type: object
-      required: [service_id, mode, violations, allowed, exception, compose_checked_at_deploy, invalid_env_keys, rules, can_manage_exceptions, control_plane_restricted, compose_services, last_deploy_check, values_digest]
+      required: [service_id, mode, violations, allowed, exception, compose_checked_at_deploy, invalid_env_keys, rules, can_manage_exceptions, control_plane_restricted, compose_services, last_deploy_check, values_digest, unreviewed]
       properties:
         service_id:
           type: string
@@ -18755,6 +18854,74 @@ components:
         values_digest:
           description: Names the values a grant would approve now. A grant sends it back, so it approves what the operator saw.
           type: string
+        unreviewed:
+          description: What the compose allowlist hasn't reviewed in the service's compose file (for one from a repository, its last deploy's), each with the project's grant that allows it. Reported only, not enforced yet.
+          items:
+            $ref: '#/components/schemas/UnreviewedFinding'
+          type: array
+    UnreviewedFinding:
+      type: object
+      required: [rule, field, message, grant]
+      properties:
+        rule:
+          type: string
+        service:
+          type: string
+        field:
+          type: string
+        key:
+          description: The allowlist's row (services.*.dns) when an operator can allow it for the project; absent otherwise.
+          type: string
+        value:
+          description: The value Docker runs, as canonical JSON, secrets redacted.
+          type: string
+        message:
+          type: string
+        grant:
+          allOf:
+            - $ref: '#/components/schemas/ComposeKeyGrant'
+          nullable: true
+    ComposeKeyGrant:
+      type: object
+      required: [id, key, value, reason, granted_by, granted_by_name, granted_by_email, created_at, stale]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        value:
+          description: Canonical JSON.
+          type: string
+        reason:
+          type: string
+        granted_by:
+          description: Empty once the user is deleted.
+          type: string
+        granted_by_name:
+          type: string
+        granted_by_email:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        stale:
+          description: The key is no longer one an operator allows, so the grant allows nothing.
+          type: boolean
+    GrantComposeKeyInput:
+      type: object
+      required: [service_id, field, value, reason]
+      properties:
+        service_id:
+          type: string
+        field:
+          description: The finding's `field` (services.web.dns).
+          type: string
+        value:
+          description: The finding's `value`, as the operator saw it.
+          type: string
+        reason:
+          type: string
+          maxLength: 1000
     GrantExceptionInput:
       type: object
       required: [allowed_rules, reason, values_digest, version]

@@ -189,6 +189,17 @@ type CommitCheck struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ComposeKeyGrant struct {
+	ID          pgtype.UUID        `json:"id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	Key         string             `json:"key"`
+	Fingerprint string             `json:"fingerprint"`
+	Value       string             `json:"value"`
+	Reason      string             `json:"reason"`
+	GrantedBy   pgtype.UUID        `json:"granted_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type Cycle struct {
 	ID                 pgtype.UUID        `json:"id"`
 	OrgID              pgtype.UUID        `json:"org_id"`
@@ -997,6 +1008,7 @@ type ServiceDeployPolicyCheck struct {
 	CommitSha  string             `json:"commit_sha"`
 	CheckedAt  pgtype.Timestamptz `json:"checked_at"`
 	Violations []byte             `json:"violations"`
+	Unreviewed []byte             `json:"unreviewed"`
 }
 
 type ServiceDeployPolicyException struct {

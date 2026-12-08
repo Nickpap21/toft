@@ -3,6 +3,7 @@ package composespec
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -56,26 +57,76 @@ func Unreviewed(ctx context.Context, src Source) []Violation {
 	if err != nil || project == nil || len(vs) > 0 {
 		return nil
 	}
-	f := &findings{seen: map[string]bool{}}
-	walkRaw(src, f.add)
+	f := &findings{seen: map[string]bool{}, files: map[string]string{}}
+	walkRaw(src, func(pattern, file, field string, c keyClass, value func() any) {
+		// A grant is made from the value Docker runs, which the loaded walk
+		// finds (an extends base's key in the service that extends it, merged;
+		// a zero value runs nothing): the raw walk only says which file it is
+		// in. A key compose-go has no field for is pinned by its YAML.
+		if c == classGrant && !noLoadedField[pattern] {
+			if file != "" {
+				f.files[field] = file
+			}
+			return
+		}
+		f.add(pattern, file, field, c, value)
+	})
+	relativeWatchPaths(project)
 	walkLoaded(project, f.add)
 	return append(f.vs, unreviewedValues(project, src.AppNetworks.Isolated)...)
 }
 
+// relativeWatchPaths makes develop.watch paths, which compose-go makes
+// absolute with symlinks resolved, relative to the stack's directory: a
+// grant pins develop's value, and each deploy checks out to a new directory.
+func relativeWatchPaths(p *types.Project) {
+	dir, err := filepath.EvalSymlinks(p.WorkingDir)
+	if err != nil {
+		dir = p.WorkingDir
+	}
+	for _, services := range []types.Services{p.Services, p.DisabledServices} {
+		for _, s := range services {
+			if s.Develop == nil {
+				continue
+			}
+			for i, w := range s.Develop.Watch {
+				if rel, err := filepath.Rel(dir, w.Path); err == nil {
+					s.Develop.Watch[i].Path = rel
+				}
+			}
+		}
+	}
+}
+
+// noLoadedField are the grant keys compose-go v2.15.0's model has no field
+// for.
+var noLoadedField = map[string]bool{"services.*.pull_refresh_after": true}
+
 type findings struct {
 	vs   []Violation
 	seen map[string]bool
+	// files are the files the raw walk found grant keys in, by field.
+	files map[string]string
 }
 
 // add records a finding for a key of class c, once per field. file is the
 // file it is in when that isn't the stack's own; pattern "" is a file or a
-// reference the raw walk couldn't read.
-func (f *findings) add(pattern, file, field string, c keyClass) {
+// reference the raw walk couldn't read. A grant key's finding carries its row
+// and its value as canonical JSON, which a grant pins.
+func (f *findings) add(pattern, file, field string, c keyClass, value func() any) {
 	if c == classOpen || c == classFree || c == classRuled || f.seen[field] {
 		return
 	}
 	f.seen[field] = true
 	v := Violation{Rule: RuleUnreviewedKey, Service: serviceOf(pattern, field), Field: field}
+	if c == classGrant {
+		if b, err := json.Marshal(value()); err == nil {
+			v.Key, v.Value = pattern, string(b)
+		}
+	}
+	if file == "" {
+		file = f.files[field]
+	}
 	switch {
 	case pattern == "":
 		v.Message = "Toft couldn't read this the way Compose does, so it couldn't check its keys"
@@ -120,8 +171,8 @@ func join(parent, k string) string {
 
 // emitFunc is told every key a walk looks up: its row (or where it would
 // be), the file it is in (raw walk, other files only), the field as the
-// author wrote it, and its class (0: no row).
-type emitFunc func(pattern, file, field string, c keyClass)
+// author wrote it, its class (0: no row), and its value (nil with no row).
+type emitFunc func(pattern, file, field string, c keyClass, value func() any)
 
 // maxRawVisits bounds the raw walk, as compose-go bounds its own
 // (defaultMaxNodeVisits): an alias repeated inside aliases multiplies, and a
@@ -160,7 +211,7 @@ func walkRaw(src Source, emit emitFunc) {
 	if src.File == "" {
 		docs, err := decodeAll([]byte(src.Content))
 		if err != nil {
-			emit("", "", fileField(""), 0)
+			emit("", "", fileField(""), 0, nil)
 		}
 		w.walk(rawRef{dir: projectDir}, "", docs)
 	} else {
@@ -217,7 +268,7 @@ func (w *rawWalker) read(r rawRef) {
 			docs, err = decodeAll(content)
 		}
 		if err != nil {
-			w.emit("", "", fileField(name), 0)
+			w.emit("", "", fileField(name), 0, nil)
 		}
 		w.docs[r.path] = docs
 	}
@@ -263,7 +314,7 @@ func fileField(name string) string {
 func (w *rawWalker) spend() bool {
 	w.visits++
 	if w.visits == maxRawVisits+1 {
-		w.emit("", "", fileField(w.name), 0)
+		w.emit("", "", fileField(w.name), 0, nil)
 	}
 	return w.visits <= maxRawVisits
 }
@@ -281,7 +332,7 @@ func (w *rawWalker) ref(path, service, first string) {
 	}
 	p := filepath.Join(w.cur.dir, path)
 	if strings.Contains(path, "$") || filepath.IsAbs(path) || hasDotDot(path) || !Within(w.root, p) {
-		w.emit("", w.name, path, 0)
+		w.emit("", w.name, path, 0, nil)
 		return
 	}
 	dir := filepath.Dir(p)
@@ -327,7 +378,11 @@ func (w *rawWalker) node(n *yaml.Node, pattern, field string) {
 				continue
 			}
 			f := join(field, k.Value)
-			w.emit(p, w.name, f, c)
+			w.emit(p, w.name, f, c, func() any {
+				var x any
+				_ = v.Decode(&x)
+				return x
+			})
 			if c != classOpen {
 				continue
 			}
@@ -473,7 +528,7 @@ func walkValue(v reflect.Value, pattern, field string, emit emitFunc) {
 func walkKey(v reflect.Value, pattern, field, k string, emit emitFunc) {
 	p, c := child(pattern, k)
 	f := join(field, k)
-	emit(p, "", f, c)
+	emit(p, "", f, c, v.Interface)
 	if c == classOpen {
 		walkValue(v, p, f, emit)
 	}
@@ -491,3 +546,7 @@ func yamlName(f reflect.StructField) string {
 	}
 	return name
 }
+
+// GrantKey reports whether key is a row of the allowlist an operator can
+// allow for a project (services.*.dns).
+func GrantKey(key string) bool { return keyTable[key] == classGrant }

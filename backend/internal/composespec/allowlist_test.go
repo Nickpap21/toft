@@ -175,8 +175,8 @@ func walked(t *testing.T, src Source) (raw, loaded map[string]bool) {
 	require.NoError(t, err)
 	require.Empty(t, vs)
 	raw, loaded = map[string]bool{}, map[string]bool{}
-	walkRaw(src, func(pattern, _, _ string, _ keyClass) { raw[pattern] = true })
-	walkLoaded(p, func(pattern, _, _ string, _ keyClass) { loaded[pattern] = true })
+	walkRaw(src, func(pattern, _, _ string, _ keyClass, _ func() any) { raw[pattern] = true })
+	walkLoaded(p, func(pattern, _, _ string, _ keyClass, _ func() any) { loaded[pattern] = true })
 	return raw, loaded
 }
 
@@ -462,7 +462,7 @@ func found(t *testing.T, src Source) (raw, loaded map[string]string) {
 	require.Empty(t, vs)
 	raw, loaded = map[string]string{}, map[string]string{}
 	keep := func(into map[string]string) emitFunc {
-		return func(_, file, field string, c keyClass) {
+		return func(_, file, field string, c keyClass, _ func() any) {
 			if c != classOpen && c != classFree && c != classRuled {
 				into[field] = file
 			}
@@ -476,12 +476,13 @@ func found(t *testing.T, src Source) (raw, loaded map[string]string) {
 func TestUnreviewedByClass(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		key, field, message string
+		key, field, message, grantKey, value string
 	}{
 		"open":  {key: "hostname: web"},
 		"free":  {key: "environment: {ANYTHING: x}"},
 		"ruled": {key: "cap_add: [NET_ADMIN]"},
-		"grant": {key: "dns: [1.1.1.1]", field: "services.web.dns", message: "Toft doesn't run this key yet. Remove it, or ask an operator of this instance to allow it for this project"},
+		"grant": {key: "dns: [1.1.1.1]", field: "services.web.dns", message: "Toft doesn't run this key yet. Remove it, or ask an operator of this instance to allow it for this project",
+			grantKey: "services.*.dns", value: `["1.1.1.1"]`},
 		"never": {key: "oom_kill_disable: true", field: "services.web.oom_kill_disable", message: "Toft doesn't run this key. Remove it"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -490,7 +491,7 @@ func TestUnreviewedByClass(t *testing.T) {
 				assert.Empty(t, vs)
 				return
 			}
-			assert.Equal(t, []Violation{{Rule: RuleUnreviewedKey, Service: "web", Field: tc.field, Message: tc.message}}, vs)
+			assert.Equal(t, []Violation{{Rule: RuleUnreviewedKey, Service: "web", Field: tc.field, Message: tc.message, Key: tc.grantKey, Value: tc.value}}, vs)
 		})
 	}
 	t.Run("top level", func(t *testing.T) {
@@ -503,7 +504,7 @@ func TestUnreviewedByClass(t *testing.T) {
 		pattern, c := child("services.*", "not_a_key")
 		assert.Equal(t, keyClass(0), c)
 		f := &findings{seen: map[string]bool{}}
-		f.add(pattern, "", "services.web.not_a_key", c)
+		f.add(pattern, "", "services.web.not_a_key", c, nil)
 		assert.Equal(t, []Violation{{Rule: RuleUnreviewedKey, Service: "web", Field: "services.web.not_a_key",
 			Message: "Toft doesn't run this key yet. Remove it, or ask an operator of this instance to allow it for this project"}}, f.vs)
 	})
@@ -568,6 +569,8 @@ func TestRawWalkFindsWhatTheLoadedWalkCant(t *testing.T) {
 		}
 		assert.Contains(t, fields["services.deep.dns"], "(in ./sub/deeper.yml)")
 		assert.Contains(t, fields, "services.web.domainname", "the loaded walk's find, in the service that extends it")
+		assert.NotContains(t, fields, "services.mid.domainname", "a grant key is the loaded walk's to report")
+		assert.Contains(t, fields["services.inc.pull_refresh_after"], "(in ./sub/inc.yml)")
 	})
 	t.Run("a path it can't follow", func(t *testing.T) {
 		root := writeRepo(t, map[string]string{
@@ -644,7 +647,7 @@ func TestRawWalkIsBounded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var unread []string
-			walkRaw(inlineSource(content), func(pattern, _, field string, _ keyClass) {
+			walkRaw(inlineSource(content), func(pattern, _, field string, _ keyClass, _ func() any) {
 				if pattern == "" {
 					unread = append(unread, field)
 				}
@@ -662,7 +665,75 @@ func TestRawWalkStaysInRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[string]keyClass{}
-	walkRaw(repoSrc(root), func(_, _, field string, c keyClass) { got[field] = c })
+	walkRaw(repoSrc(root), func(_, _, field string, c keyClass, _ func() any) { got[field] = c })
 	assert.NotContains(t, got, "services.x.dns")
 	assert.Contains(t, got, "./inc.yml", "the link is a file it couldn't read")
+}
+
+// A grant pins a key's value as the loaded project holds it: one value
+// however it is written, merged as compose-go merges it, and nothing for a
+// zero value. A key compose-go has no field for is pinned by its YAML.
+func TestGrantKeyValues(t *testing.T) {
+	ctx := context.Background()
+	grants := func(t *testing.T, src Source) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		for _, v := range Unreviewed(ctx, src) {
+			if v.Key != "" {
+				got[v.Field] = v.Key + "=" + v.Value
+			}
+		}
+		return got
+	}
+	short := grants(t, inlineSource("services:\n  web:\n    image: alpine\n    ports: [\"8080:80\"]\n"))
+	long := grants(t, inlineSource("services:\n  web:\n    image: alpine\n    ports:\n      - target: 80\n        published: \"8080\"\n        protocol: tcp\n        mode: ingress\n"))
+	require.Contains(t, short, "services.web.ports")
+	assert.Equal(t, short, long)
+
+	root := writeRepo(t, map[string]string{
+		"compose.yml": "services:\n  web:\n    extends: {file: base.yml, service: base}\n    dns: [8.8.8.8]\n  api:\n    image: alpine\n    oom_score_adj: 0\n    pull_refresh_after: 1h\n" +
+			"networks:\n  a:\n    enable_ipv4: false\n",
+		"base.yml": "services:\n  base:\n    image: alpine\n    dns: [1.1.1.1]\n",
+	})
+	assert.Equal(t, map[string]string{
+		"services.web.dns":                `services.*.dns=["1.1.1.1","8.8.8.8"]`,
+		"services.api.pull_refresh_after": `services.*.pull_refresh_after="1h"`,
+		"networks.a.enable_ipv4":          "networks.*.enable_ipv4=false",
+	}, grants(t, repoSrc(root)), "dns merged with the base's, as Docker runs it; a zero oom_score_adj runs nothing; false isn't zero")
+}
+
+// noLoadedField is every grant row the loaded walk can't see.
+func TestNoLoadedFieldIsTheRawOnlyGrantKeys(t *testing.T) {
+	for p := range rawOnly {
+		assert.Equal(t, keyTable[p] == classGrant, noLoadedField[p], p)
+	}
+	for p := range noLoadedField {
+		assert.Contains(t, rawOnly, p)
+	}
+}
+
+// A grant pins the value, so it must not depend on where the stack is
+// checked out (each deploy clones into a new directory), and every grant
+// row gives one.
+func TestGrantValuesDontDependOnTheCheckout(t *testing.T) {
+	values := func() map[string]string {
+		got := map[string]string{}
+		for _, v := range Unreviewed(context.Background(), repoSrc(writeRepo(t, everyKey))) {
+			if v.Rule == RuleUnreviewedKey && keyTable[v.Key] == classGrant {
+				got[v.Field] = v.Value
+			}
+		}
+		return got
+	}
+	first := values()
+	assert.Equal(t, first, values())
+	keys := map[string]bool{}
+	for _, v := range Unreviewed(context.Background(), repoSrc(writeRepo(t, everyKey))) {
+		keys[v.Key] = keys[v.Key] || v.Value != ""
+	}
+	for row, c := range keyTable {
+		if c == classGrant {
+			assert.True(t, keys[row], "%s gives no key and value", row)
+		}
+	}
 }
