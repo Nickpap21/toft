@@ -90,7 +90,7 @@ func TestPostgres_ComposeKeyGrants(t *testing.T) {
 	// grants.
 	f := deploypolicy.UnreviewedFinding{Rule: "unreviewed_key", Service: "web", Field: "services.web.dns", Key: "services.*.dns",
 		Value: `["1.1.1.1"]`, Message: "m", Fingerprint: fp("a"), Grant: first}
-	require.NoError(t, repo.SaveLastCheck(ctx, serviceA, "abc", nil, []deploypolicy.UnreviewedFinding{f}))
+	require.NoError(t, repo.SaveLastCheck(ctx, serviceA, "abc", "", nil, []deploypolicy.UnreviewedFinding{f}))
 	c, err := repo.GetLastCheck(ctx, serviceA)
 	require.NoError(t, err)
 	f.Grant = nil

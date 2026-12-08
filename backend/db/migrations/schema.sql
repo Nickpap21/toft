@@ -666,7 +666,10 @@ CREATE TABLE IF NOT EXISTS service_deploy_policy_checks (
     violations JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(violations) = 'array'),
     -- The compose allowlist's findings an operator can allow for the
     -- project (0091): {key, fingerprint, service, field, value, message}.
-    unreviewed JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(unreviewed) = 'array')
+    unreviewed JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(unreviewed) = 'array'),
+    -- What ran the check (0092): a deploy, or Check now by checked_by.
+    source     TEXT        NOT NULL DEFAULT 'deploy' CHECK (source IN ('deploy', 'check')),
+    checked_by UUID        REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- A project's allowance to use a compose key the allowlist hasn't reviewed

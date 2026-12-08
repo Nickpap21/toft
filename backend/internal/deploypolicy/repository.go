@@ -43,7 +43,8 @@ type Repository interface {
 	// service ID; SaveLastCheck replaces it.
 	GetLastCheck(ctx context.Context, serviceID string) (*LastCheck, error)
 	ListLastChecks(ctx context.Context) (map[string]*LastCheck, error)
-	SaveLastCheck(ctx context.Context, serviceID, commitSHA string, values []PinnedValue, unreviewed []UnreviewedFinding) error
+	// checkedBy is who ran Check now, "" for a deploy's check.
+	SaveLastCheck(ctx context.Context, serviceID, commitSHA, checkedBy string, values []PinnedValue, unreviewed []UnreviewedFinding) error
 
 	// ListServiceKeyGrants returns the compose key grants of a service's
 	// project; ListProjectKeyGrants a project's, newest first, limit

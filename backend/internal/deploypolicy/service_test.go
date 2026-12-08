@@ -139,8 +139,12 @@ func (f *fakeRepo) ListLastChecks(context.Context) (map[string]*deploypolicy.Las
 	return f.checks, nil
 }
 
-func (f *fakeRepo) SaveLastCheck(_ context.Context, id, sha string, values []deploypolicy.PinnedValue, unreviewed []deploypolicy.UnreviewedFinding) error {
-	f.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, Values: values, Unreviewed: unreviewed}
+func (f *fakeRepo) SaveLastCheck(_ context.Context, id, sha, by string, values []deploypolicy.PinnedValue, unreviewed []deploypolicy.UnreviewedFinding) error {
+	source := deploypolicy.CheckSourceDeploy
+	if by != "" {
+		source = deploypolicy.CheckSourceCheck
+	}
+	f.checks[id] = &deploypolicy.LastCheck{CommitSHA: sha, Source: source, CheckedBy: by, Values: values, Unreviewed: unreviewed}
 	return nil
 }
 

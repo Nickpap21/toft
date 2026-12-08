@@ -161,16 +161,16 @@ const (
 
 // Defines values for ApikeyCreateInputScopes.
 const (
-	Checks      ApikeyCreateInputScopes = "checks"
-	CodeRead    ApikeyCreateInputScopes = "code_read"
-	CodeWrite   ApikeyCreateInputScopes = "code_write"
-	Deploy      ApikeyCreateInputScopes = "deploy"
-	DocsRead    ApikeyCreateInputScopes = "docs_read"
-	DocsWrite   ApikeyCreateInputScopes = "docs_write"
-	IssuesRead  ApikeyCreateInputScopes = "issues_read"
-	IssuesWrite ApikeyCreateInputScopes = "issues_write"
-	Logs        ApikeyCreateInputScopes = "logs"
-	Variables   ApikeyCreateInputScopes = "variables"
+	ApikeyCreateInputScopesChecks      ApikeyCreateInputScopes = "checks"
+	ApikeyCreateInputScopesCodeRead    ApikeyCreateInputScopes = "code_read"
+	ApikeyCreateInputScopesCodeWrite   ApikeyCreateInputScopes = "code_write"
+	ApikeyCreateInputScopesDeploy      ApikeyCreateInputScopes = "deploy"
+	ApikeyCreateInputScopesDocsRead    ApikeyCreateInputScopes = "docs_read"
+	ApikeyCreateInputScopesDocsWrite   ApikeyCreateInputScopes = "docs_write"
+	ApikeyCreateInputScopesIssuesRead  ApikeyCreateInputScopes = "issues_read"
+	ApikeyCreateInputScopesIssuesWrite ApikeyCreateInputScopes = "issues_write"
+	ApikeyCreateInputScopesLogs        ApikeyCreateInputScopes = "logs"
+	ApikeyCreateInputScopesVariables   ApikeyCreateInputScopes = "variables"
 )
 
 // Defines values for CheckSummaryState.
@@ -206,6 +206,13 @@ const (
 	CommitCheckInputStateRunning   CommitCheckInputState = "running"
 	CommitCheckInputStateSkipped   CommitCheckInputState = "skipped"
 	CommitCheckInputStateSuccess   CommitCheckInputState = "success"
+)
+
+// Defines values for ComposeCheckRunState.
+const (
+	ComposeCheckRunStateChecking ComposeCheckRunState = "checking"
+	ComposeCheckRunStateFailed   ComposeCheckRunState = "failed"
+	ComposeCheckRunStateRefused  ComposeCheckRunState = "refused"
 )
 
 // Defines values for CreateAgentServerInputConnection.
@@ -290,6 +297,12 @@ const (
 const (
 	DataVolumeFromCompose DataVolumeFrom = "compose"
 	DataVolumeFromVolume  DataVolumeFrom = "volume"
+)
+
+// Defines values for DeployCheckSource.
+const (
+	DeployCheckSourceCheck  DeployCheckSource = "check"
+	DeployCheckSourceDeploy DeployCheckSource = "deploy"
 )
 
 // Defines values for DeploymentStatus.
@@ -1121,8 +1134,8 @@ const (
 
 // Defines values for ServerResponseConnection.
 const (
-	ServerResponseConnectionAgent ServerResponseConnection = "agent"
-	ServerResponseConnectionSsh   ServerResponseConnection = "ssh"
+	Agent ServerResponseConnection = "agent"
+	Ssh   ServerResponseConnection = "ssh"
 )
 
 // Defines values for ServerRoleInputRole.
@@ -2232,6 +2245,20 @@ type CommitInfo struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+// ComposeCheckRun A check of a compose file from a repository (Check now) that is running, that failed, or that the deploy policy refused as it would refuse a deploy. Kept by the panel process until the next check; a restart forgets it.
+type ComposeCheckRun struct {
+	// Error Why the check couldn't run (the repository couldn't be fetched), or the policy's refusal; empty while it runs.
+	Error     string               `json:"error"`
+	StartedAt time.Time            `json:"started_at"`
+	State     ComposeCheckRunState `json:"state"`
+
+	// Violations The violations that refuse the file when state is refused (the last check keeps only those an operator could grant); empty otherwise.
+	Violations []Violation `json:"violations"`
+}
+
+// ComposeCheckRunState defines model for ComposeCheckRun.State.
+type ComposeCheckRunState string
+
 // ComposeKeyGrant defines model for ComposeKeyGrant.
 type ComposeKeyGrant struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -2838,12 +2865,22 @@ type DefaultLimit struct {
 	MemoryMb int    `json:"memory_mb"`
 }
 
-// DeployCheck What the last deploy found in a compose file from a repository, which only a deploy reads - its violations of grantable rules, each with its state.
+// DeployCheck What the last deploy or check found in a compose file from a repository, which only those read - its violations of grantable rules, each with its state.
 type DeployCheck struct {
-	CheckedAt  time.Time   `json:"checked_at"`
-	CommitSha  string      `json:"commit_sha"`
-	Violations []Violation `json:"violations"`
+	CheckedAt time.Time `json:"checked_at"`
+
+	// CheckedBy Who ran the check; null for a deploy's, or when that account was deleted.
+	CheckedBy     *string `json:"checked_by"`
+	CheckedByName string  `json:"checked_by_name"`
+	CommitSha     string  `json:"commit_sha"`
+
+	// Source deploy, or check (Check now).
+	Source     DeployCheckSource `json:"source"`
+	Violations []Violation       `json:"violations"`
 }
+
+// DeployCheckSource deploy, or check (Check now).
+type DeployCheckSource string
 
 // DeployTarget A service that builds from a repository's branch (D-77).
 type DeployTarget struct {
@@ -6469,15 +6506,18 @@ type ServiceOverview struct {
 
 // ServicePolicy defines model for ServicePolicy.
 type ServicePolicy struct {
-	Allowed                []Violation        `json:"allowed"`
-	CanManageExceptions    bool               `json:"can_manage_exceptions"`
+	Allowed             []Violation `json:"allowed"`
+	CanManageExceptions bool        `json:"can_manage_exceptions"`
+
+	// ComposeCheck A check of the compose file from a repository that is running or that failed (Check now); null otherwise.
+	ComposeCheck           *ComposeCheckRun   `json:"compose_check"`
 	ComposeCheckedAtDeploy bool               `json:"compose_checked_at_deploy"`
 	ComposeServices        []string           `json:"compose_services"`
 	ControlPlaneRestricted bool               `json:"control_plane_restricted"`
 	Exception              *ExceptionResponse `json:"exception"`
 	InvalidEnvKeys         []string           `json:"invalid_env_keys"`
 
-	// LastDeployCheck Null unless the compose file comes from a repository and the service has deployed since v0.25.0.
+	// LastDeployCheck Null unless the compose file comes from a repository and the service has deployed since v0.25.0, or been checked.
 	LastDeployCheck *DeployCheck `json:"last_deploy_check"`
 	Mode            string       `json:"mode"`
 	Rules           []RuleInfo   `json:"rules"`
