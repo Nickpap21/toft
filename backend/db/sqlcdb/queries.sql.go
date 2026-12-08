@@ -845,7 +845,7 @@ func (q *Queries) FetchDeploymentByID(ctx context.Context, id pgtype.UUID) (Depl
 }
 
 const fetchDomainByHostname = `-- name: FetchDomainByHostname :one
-SELECT id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at FROM domains WHERE hostname = $1 LIMIT 1
+SELECT id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves FROM domains WHERE hostname = $1 LIMIT 1
 `
 
 func (q *Queries) FetchDomainByHostname(ctx context.Context, hostname string) (Domain, error) {
@@ -862,6 +862,10 @@ func (q *Queries) FetchDomainByHostname(ctx context.Context, hostname string) (D
 		&i.CreatedBy,
 		&i.RoutedAt,
 		&i.CertificateAt,
+		&i.RedirectTo,
+		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
 	)
 	return i, err
 }
@@ -1920,7 +1924,7 @@ func (q *Queries) ListDomainsAwaitingCertificate(ctx context.Context) ([]ListDom
 const listDomainsForService = `-- name: ListDomainsForService :many
 
 SELECT d.id, d.service_id, d.hostname, d.tls_enabled, d.status, d.created_at, d.updated_at,
-       d.routed_at, d.certificate_at, COALESCE(u.name, '')::text AS created_by_name
+       d.routed_at, d.certificate_at, d.redirect_to, d.redirect_permanent, COALESCE(u.name, '')::text AS created_by_name
 FROM domains d
 LEFT JOIN users u ON u.id = d.created_by
 WHERE d.service_id = $1
@@ -1928,16 +1932,18 @@ ORDER BY d.hostname LIKE '%.sslip.io', d.created_at ASC
 `
 
 type ListDomainsForServiceRow struct {
-	ID            pgtype.UUID        `json:"id"`
-	ServiceID     pgtype.UUID        `json:"service_id"`
-	Hostname      string             `json:"hostname"`
-	TlsEnabled    bool               `json:"tls_enabled"`
-	Status        string             `json:"status"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-	RoutedAt      pgtype.Timestamptz `json:"routed_at"`
-	CertificateAt pgtype.Timestamptz `json:"certificate_at"`
-	CreatedByName string             `json:"created_by_name"`
+	ID                pgtype.UUID        `json:"id"`
+	ServiceID         pgtype.UUID        `json:"service_id"`
+	Hostname          string             `json:"hostname"`
+	TlsEnabled        bool               `json:"tls_enabled"`
+	Status            string             `json:"status"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	RoutedAt          pgtype.Timestamptz `json:"routed_at"`
+	CertificateAt     pgtype.Timestamptz `json:"certificate_at"`
+	RedirectTo        pgtype.UUID        `json:"redirect_to"`
+	RedirectPermanent bool               `json:"redirect_permanent"`
+	CreatedByName     string             `json:"created_by_name"`
 }
 
 // ─── Domains ──────────────────────────────────────────────────────────────────
@@ -1961,6 +1967,8 @@ func (q *Queries) ListDomainsForService(ctx context.Context, serviceID pgtype.UU
 			&i.UpdatedAt,
 			&i.RoutedAt,
 			&i.CertificateAt,
+			&i.RedirectTo,
+			&i.RedirectPermanent,
 			&i.CreatedByName,
 		); err != nil {
 			return nil, err
@@ -2497,7 +2505,8 @@ func (q *Queries) ListLimitStringsForServerOrg(ctx context.Context, arg ListLimi
 
 const listOrgDomains = `-- name: ListOrgDomains :many
 
-SELECT d.id, d.hostname, d.created_at, d.routed_at, d.certificate_at, COALESCE(u.name, '')::text AS created_by_name,
+SELECT d.id, d.hostname, d.created_at, d.routed_at, d.certificate_at, d.redirect_to, d.redirect_permanent,
+       COALESCE(u.name, '')::text AS created_by_name,
        s.id AS service_id, s.name AS service_name, s.scope, s.server_id,
        COALESCE(e.project_id, s.project_id) AS project_id,
        COALESCE(p.name, '')::text AS project_name,
@@ -2512,19 +2521,21 @@ ORDER BY p.name NULLS LAST, s.name, d.hostname
 `
 
 type ListOrgDomainsRow struct {
-	ID              pgtype.UUID        `json:"id"`
-	Hostname        string             `json:"hostname"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	RoutedAt        pgtype.Timestamptz `json:"routed_at"`
-	CertificateAt   pgtype.Timestamptz `json:"certificate_at"`
-	CreatedByName   string             `json:"created_by_name"`
-	ServiceID       pgtype.UUID        `json:"service_id"`
-	ServiceName     string             `json:"service_name"`
-	Scope           string             `json:"scope"`
-	ServerID        pgtype.UUID        `json:"server_id"`
-	ProjectID       pgtype.UUID        `json:"project_id"`
-	ProjectName     string             `json:"project_name"`
-	EnvironmentName string             `json:"environment_name"`
+	ID                pgtype.UUID        `json:"id"`
+	Hostname          string             `json:"hostname"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	RoutedAt          pgtype.Timestamptz `json:"routed_at"`
+	CertificateAt     pgtype.Timestamptz `json:"certificate_at"`
+	RedirectTo        pgtype.UUID        `json:"redirect_to"`
+	RedirectPermanent bool               `json:"redirect_permanent"`
+	CreatedByName     string             `json:"created_by_name"`
+	ServiceID         pgtype.UUID        `json:"service_id"`
+	ServiceName       string             `json:"service_name"`
+	Scope             string             `json:"scope"`
+	ServerID          pgtype.UUID        `json:"server_id"`
+	ProjectID         pgtype.UUID        `json:"project_id"`
+	ProjectName       string             `json:"project_name"`
+	EnvironmentName   string             `json:"environment_name"`
 }
 
 // a person's own domains before a temporary one (D-150)
@@ -2546,6 +2557,8 @@ func (q *Queries) ListOrgDomains(ctx context.Context, orgID pgtype.UUID) ([]List
 			&i.CreatedAt,
 			&i.RoutedAt,
 			&i.CertificateAt,
+			&i.RedirectTo,
+			&i.RedirectPermanent,
 			&i.CreatedByName,
 			&i.ServiceID,
 			&i.ServiceName,
@@ -3370,6 +3383,36 @@ func (q *Queries) ListServiceMountsForReplace(ctx context.Context, serviceID pgt
 	return items, nil
 }
 
+const listServiceRedirects = `-- name: ListServiceRedirects :many
+SELECT id, hostname, redirect_to FROM domains WHERE service_id = $1
+`
+
+type ListServiceRedirectsRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Hostname   string      `json:"hostname"`
+	RedirectTo pgtype.UUID `json:"redirect_to"`
+}
+
+func (q *Queries) ListServiceRedirects(ctx context.Context, serviceID pgtype.UUID) ([]ListServiceRedirectsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceRedirects, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServiceRedirectsRow{}
+	for rows.Next() {
+		var i ListServiceRedirectsRow
+		if err := rows.Scan(&i.ID, &i.Hostname, &i.RedirectTo); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceSharedMounts = `-- name: ListServiceSharedMounts :many
 SELECT m.shared_volume_id, v.name, v.org_id, v.server_id, m.target, m.read_only
 FROM service_shared_volumes m
@@ -3801,6 +3844,19 @@ func (q *Queries) LockServiceForReplace(ctx context.Context, id pgtype.UUID) (pg
 	return id, err
 }
 
+const lockServiceRedirects = `-- name: LockServiceRedirects :exec
+SELECT id FROM services WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Whoever sets a redirect on a service's domains holds this until it
+// commits, so the next one's ListServiceRedirects sees its change, a
+// domain added since included (no chains or loops, 0090). NO KEY UPDATE
+// leaves inserts that reference the service (FOR KEY SHARE) alone.
+func (q *Queries) LockServiceRedirects(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockServiceRedirects, id)
+	return err
+}
+
 const markDeploymentHandedOff = `-- name: MarkDeploymentHandedOff :exec
 UPDATE deployments
 SET handed_off_at    = NOW(),
@@ -4086,16 +4142,18 @@ func (q *Queries) RevokeUserSessions(ctx context.Context, id pgtype.UUID) error 
 }
 
 const saveNewDomain = `-- name: SaveNewDomain :one
-INSERT INTO domains (service_id, hostname, tls_enabled, created_by)
-VALUES ($1, $2, $3, $4)
-RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at
+INSERT INTO domains (service_id, hostname, tls_enabled, created_by, redirect_to, redirect_permanent)
+VALUES ($1, $2, $3, $4, $5, COALESCE($6::boolean, TRUE))
+RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves
 `
 
 type SaveNewDomainParams struct {
-	ServiceID  pgtype.UUID `json:"service_id"`
-	Hostname   string      `json:"hostname"`
-	TlsEnabled bool        `json:"tls_enabled"`
-	CreatedBy  pgtype.UUID `json:"created_by"`
+	ServiceID         pgtype.UUID `json:"service_id"`
+	Hostname          string      `json:"hostname"`
+	TlsEnabled        bool        `json:"tls_enabled"`
+	CreatedBy         pgtype.UUID `json:"created_by"`
+	RedirectTo        pgtype.UUID `json:"redirect_to"`
+	RedirectPermanent *bool       `json:"redirect_permanent"`
 }
 
 func (q *Queries) SaveNewDomain(ctx context.Context, arg SaveNewDomainParams) (Domain, error) {
@@ -4104,6 +4162,8 @@ func (q *Queries) SaveNewDomain(ctx context.Context, arg SaveNewDomainParams) (D
 		arg.Hostname,
 		arg.TlsEnabled,
 		arg.CreatedBy,
+		arg.RedirectTo,
+		arg.RedirectPermanent,
 	)
 	var i Domain
 	err := row.Scan(
@@ -4117,6 +4177,10 @@ func (q *Queries) SaveNewDomain(ctx context.Context, arg SaveNewDomainParams) (D
 		&i.CreatedBy,
 		&i.RoutedAt,
 		&i.CertificateAt,
+		&i.RedirectTo,
+		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
 	)
 	return i, err
 }
@@ -4362,6 +4426,48 @@ func (q *Queries) SetDomainCertificate(ctx context.Context, id pgtype.UUID) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setDomainRedirect = `-- name: SetDomainRedirect :one
+UPDATE domains
+SET redirect_to = $1, redirect_permanent = COALESCE($2::boolean, redirect_permanent), updated_at = NOW()
+WHERE id = $3 AND service_id = $4
+RETURNING id, service_id, hostname, tls_enabled, status, created_at, updated_at, created_by, routed_at, certificate_at, redirect_to, redirect_permanent, serves, redirect_to_serves
+`
+
+type SetDomainRedirectParams struct {
+	RedirectTo        pgtype.UUID `json:"redirect_to"`
+	RedirectPermanent *bool       `json:"redirect_permanent"`
+	ID                pgtype.UUID `json:"id"`
+	ServiceID         pgtype.UUID `json:"service_id"`
+}
+
+// redirect_permanent NULL keeps what it was.
+func (q *Queries) SetDomainRedirect(ctx context.Context, arg SetDomainRedirectParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, setDomainRedirect,
+		arg.RedirectTo,
+		arg.RedirectPermanent,
+		arg.ID,
+		arg.ServiceID,
+	)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.ServiceID,
+		&i.Hostname,
+		&i.TlsEnabled,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreatedBy,
+		&i.RoutedAt,
+		&i.CertificateAt,
+		&i.RedirectTo,
+		&i.RedirectPermanent,
+		&i.Serves,
+		&i.RedirectToServes,
+	)
+	return i, err
 }
 
 const setServiceAccessControl = `-- name: SetServiceAccessControl :exec

@@ -88,3 +88,36 @@ func TestCreateTakenHostnameConflicts(t *testing.T) {
 		assert.Contains(t, w.Body.String(), `"code":"hostname_taken"`)
 	}
 }
+
+// inputRepo keeps what Create was given.
+type inputRepo struct {
+	Repository
+	in CreateInput
+}
+
+func (r *inputRepo) Create(_ context.Context, serviceID, _ string, in CreateInput, _ func([]Domain) error) (*Domain, error) {
+	r.in = in
+	return &Domain{ID: "new", ServiceID: serviceID, Hostname: in.Hostname, TLSEnabled: in.TLSEnabled}, nil
+}
+
+// A create that leaves tls_enabled out stores true, the contract's
+// default; only an explicit false turns it off.
+func TestCreateDefaultsTLSOn(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for body, want := range map[string]bool{
+		`{"hostname":"app.example.com"}`:                     true,
+		`{"hostname":"app.example.com","tls_enabled":true}`:  true,
+		`{"hostname":"app.example.com","tls_enabled":false}`: false,
+	} {
+		repo := &inputRepo{}
+		r := gin.New()
+		g := r.Group("/api/v1")
+		g.Use(func(c *gin.Context) { c.Set("orgID", "org-1"); c.Set("memberRole", "developer"); c.Next() })
+		NewHandler(NewService(repo, routing{port: 80}, zap.NewNop()), nil, ownAll{}, zap.NewNop()).RegisterRoutes(g)
+
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/services/s1/domains", strings.NewReader(body)))
+		require.Equal(t, http.StatusCreated, w.Code, "%s: %s", body, w.Body)
+		assert.Equal(t, want, repo.in.TLSEnabled, body)
+	}
+}

@@ -421,6 +421,13 @@ const (
 	DocStepRunOutcomeOk     DocStepRunOutcome = "ok"
 )
 
+// Defines values for DomainCheckRedirect.
+const (
+	DomainCheckRedirectOk      DomainCheckRedirect = "ok"
+	DomainCheckRedirectUnknown DomainCheckRedirect = "unknown"
+	DomainCheckRedirectWrong   DomainCheckRedirect = "wrong"
+)
+
 // Defines values for EnvVarSpecGenerate.
 const (
 	Hex64 EnvVarSpecGenerate = "hex64"
@@ -1093,10 +1100,10 @@ const (
 
 // Defines values for ServerAgentDriftKind.
 const (
-	CrashLoop ServerAgentDriftKind = "crash_loop"
-	Missing   ServerAgentDriftKind = "missing"
-	Orphan    ServerAgentDriftKind = "orphan"
-	Stopped   ServerAgentDriftKind = "stopped"
+	ServerAgentDriftKindCrashLoop ServerAgentDriftKind = "crash_loop"
+	ServerAgentDriftKindMissing   ServerAgentDriftKind = "missing"
+	ServerAgentDriftKindOrphan    ServerAgentDriftKind = "orphan"
+	ServerAgentDriftKindStopped   ServerAgentDriftKind = "stopped"
 )
 
 // Defines values for ServerAgentFrozenChangeKind.
@@ -3319,9 +3326,15 @@ type Domain struct {
 	CreatedBy     string     `json:"created_by"`
 	Hostname      string     `json:"hostname"`
 	Id            string     `json:"id"`
-	RoutedAt      *time.Time `json:"routed_at"`
-	ServiceId     string     `json:"service_id"`
-	Status        string     `json:"status"`
+
+	// RedirectPermanent A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to.
+	RedirectPermanent bool `json:"redirect_permanent"`
+
+	// RedirectTo The id of the service's domain its visitors are sent to, keeping the path and query; null serves the app.
+	RedirectTo *string    `json:"redirect_to"`
+	RoutedAt   *time.Time `json:"routed_at"`
+	ServiceId  string     `json:"service_id"`
+	Status     string     `json:"status"`
 
 	// Temporary Under sslip.io (D-150).
 	Temporary  bool      `json:"temporary"`
@@ -3338,13 +3351,38 @@ type DomainCheck struct {
 	Id          string     `json:"id"`
 	Issuer      *string    `json:"issuer,omitempty"`
 	NotAfter    *time.Time `json:"not_after"`
-	Routed      bool       `json:"routed"`
+
+	// Redirect What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise.
+	Redirect *DomainCheckRedirect `json:"redirect,omitempty"`
+
+	// RedirectStatus The HTTP status the server answered that request with (200, 308). Present when redirect is ok or wrong.
+	RedirectStatus *int `json:"redirect_status,omitempty"`
+	Routed         bool `json:"routed"`
+
+	// RoutedRedirectTo The hostname the running container's routes send it to; null when they serve it, or don't route it. Differs from the domain's redirect_to until the next deploy.
+	RoutedRedirectTo *string `json:"routed_redirect_to"`
 }
+
+// DomainCheckRedirect What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise.
+type DomainCheckRedirect string
 
 // DomainCreateInput defines model for DomainCreateInput.
 type DomainCreateInput struct {
-	Hostname   string `json:"hostname"`
-	TlsEnabled *bool  `json:"tls_enabled,omitempty"`
+	Hostname          string `json:"hostname"`
+	RedirectPermanent *bool  `json:"redirect_permanent,omitempty"`
+
+	// RedirectTo Redirect to this domain of the same service instead of serving the app. Adding a name with its www, the target is added first.
+	RedirectTo *string `json:"redirect_to"`
+	TlsEnabled *bool   `json:"tls_enabled,omitempty"`
+}
+
+// DomainRedirectInput defines model for DomainRedirectInput.
+type DomainRedirectInput struct {
+	// RedirectPermanent Permanent or temporary; left out, the domain keeps the kind it had (a new domain's is permanent).
+	RedirectPermanent *bool `json:"redirect_permanent,omitempty"`
+
+	// RedirectTo The id of another domain of the same service, or null to serve the app.
+	RedirectTo *string `json:"redirect_to"`
 }
 
 // EmailResponse defines model for EmailResponse.
@@ -7498,11 +7536,17 @@ type WorkspaceDomain struct {
 	Id              string     `json:"id"`
 	ProjectId       string     `json:"project_id"`
 	ProjectName     string     `json:"project_name"`
-	RoutedAt        *time.Time `json:"routed_at"`
-	Scope           string     `json:"scope"`
-	ServerId        string     `json:"server_id"`
-	ServiceId       string     `json:"service_id"`
-	ServiceName     string     `json:"service_name"`
+
+	// RedirectPermanent A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to.
+	RedirectPermanent bool `json:"redirect_permanent"`
+
+	// RedirectTo The id of the service's domain its visitors are sent to, keeping the path and query; null serves the app.
+	RedirectTo  *string    `json:"redirect_to"`
+	RoutedAt    *time.Time `json:"routed_at"`
+	Scope       string     `json:"scope"`
+	ServerId    string     `json:"server_id"`
+	ServiceId   string     `json:"service_id"`
+	ServiceName string     `json:"service_name"`
 
 	// Temporary Under sslip.io (D-150).
 	Temporary bool `json:"temporary"`
@@ -8820,6 +8864,9 @@ type PostServicesServiceidDeploymentsJSONRequestBody = TriggerDeploymentInput
 
 // PostServicesServiceidDomainsJSONRequestBody defines body for PostServicesServiceidDomains for application/json ContentType.
 type PostServicesServiceidDomainsJSONRequestBody = DomainCreateInput
+
+// PatchServicesServiceidDomainsIdJSONRequestBody defines body for PatchServicesServiceidDomainsId for application/json ContentType.
+type PatchServicesServiceidDomainsIdJSONRequestBody = DomainRedirectInput
 
 // PostServicesServiceidEnvVarsJSONRequestBody defines body for PostServicesServiceidEnvVars for application/json ContentType.
 type PostServicesServiceidEnvVarsJSONRequestBody = EnvvarUpsertInput

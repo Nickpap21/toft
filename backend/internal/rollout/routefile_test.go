@@ -40,6 +40,49 @@ func TestRoutesForRefusesWhatIsntTheServices(t *testing.T) {
 	}
 }
 
+// A redirect is the one the platform writes and no other: the whole URL to
+// the same path on another name, over HTTPS.
+func TestRoutesForRefusesAnotherRedirect(t *testing.T) {
+	const mw = "traefik.http.middlewares.paas-aaaaaaaa-to-0a1b2c3d.redirectregex."
+	base := func() map[string]string {
+		return map[string]string{
+			"traefik.enable": "true",
+			"traefik.http.routers.paas-aaaaaaaa-0-redirect.rule":        "Host(`www.a.test`)",
+			"traefik.http.routers.paas-aaaaaaaa-0-redirect.middlewares": "secure-headers@file,paas-aaaaaaaa-to-0a1b2c3d",
+			"traefik.http.routers.paas-aaaaaaaa-0-redirect.entrypoints": "websecure",
+			mw + "regex":       RedirectRegex,
+			mw + "replacement": RedirectReplacement("a.test"),
+			mw + "permanent":   "false",
+			"traefik.http.services.paas-svc-aaaaaaaa.loadbalancer.server.port": "80",
+		}
+	}
+	f, err := RoutesFor("aaaaaaaa", base(), []string{"c"})
+	if err != nil || *f.HTTP.Middlewares["paas-aaaaaaaa-to-0a1b2c3d"].RedirectRegex != (FileRedirectRegex{Regex: RedirectRegex, Replacement: "https://a.test/${1}"}) {
+		t.Fatalf("the platform's redirect: %v %+v", err, f)
+	}
+	bad := map[string][2]string{
+		"another path":    {mw + "replacement", "https://a.test/login?next=${1}"},
+		"plain HTTP":      {mw + "replacement", "http://a.test/${1}"},
+		"a template":      {mw + "replacement", `https://{{ env "HOME" }}/${1}`},
+		"another regex":   {mw + "regex", "^(.*)$"},
+		"no regex":        {mw + "regex", ""},
+		"permanent":       {mw + "permanent", "yes"},
+		"another setting": {mw + "middleware", "x"},
+	}
+	for name, kv := range bad {
+		l := base()
+		l[kv[0]] = kv[1]
+		if _, err := RoutesFor("aaaaaaaa", l, []string{"c"}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	l := base()
+	delete(l, mw+"replacement")
+	if _, err := RoutesFor("aaaaaaaa", l, []string{"c"}); err == nil {
+		t.Error("a redirect to nowhere: accepted")
+	}
+}
+
 // A rendered file always parses back: one Traefik can't parse would stop
 // it from loading any change in the directory.
 func TestRouteFileParsesBack(t *testing.T) {

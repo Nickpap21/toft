@@ -362,9 +362,9 @@ func (h *Handler) inputFor(ctx context.Context, svc *service.Service, orgID stri
 			Password: svc.RegistryPassword,
 		}
 	}
-	hostnames, certified := h.hostnamesForService(ctx, svc.ID)
+	hostnames, certified, redirects := h.hostnamesForService(ctx, svc.ID)
 	access := svc.ToAccessControl()
-	access.Certified = certified
+	access.Certified, access.Redirects = certified, redirects
 	return deployment.TriggerInput{
 		ServiceID:            svc.ID,
 		OrgID:                orgID,
@@ -495,7 +495,7 @@ func pinnedStack(ctx context.Context, input deployment.TriggerInput) string {
 		}
 	}
 	if _, ok := env["TOFT_URL"]; !ok {
-		if u := deploypolicy.ServiceURL(input.Domains, input.AccessControl.Certified); u != "" {
+		if u := deploypolicy.ServiceURL(input.AccessControl.Serving(input.Domains), input.AccessControl.Certified); u != "" {
 			env["TOFT_URL"] = u
 		}
 	}
@@ -601,11 +601,11 @@ func (h *Handler) certificateRedeploy(ctx context.Context, serviceID string) (*d
 
 // hostnamesForService returns the domain hostnames attached to a service,
 // and those a certificate has answered for (service.AccessControl.Certified).
-func (h *Handler) hostnamesForService(ctx context.Context, serviceID string) ([]string, []string) {
+func (h *Handler) hostnamesForService(ctx context.Context, serviceID string) ([]string, []string, map[string]service.Redirect) {
 	domains, err := h.domainSvc.List(ctx, serviceID)
 	if err != nil {
 		h.log.Warn("could not fetch domains for webhook deployment", zap.Error(err), zap.String("service_id", serviceID))
-		return []string{}, nil
+		return []string{}, nil, nil
 	}
 	hostnames := make([]string, len(domains))
 	var certified []string
@@ -615,7 +615,17 @@ func (h *Handler) hostnamesForService(ctx context.Context, serviceID string) ([]
 			certified = append(certified, d.Hostname)
 		}
 	}
-	return hostnames, certified
+	byID := make(map[string]string, len(domains))
+	for _, d := range domains {
+		byID[d.ID] = d.Hostname
+	}
+	redirects := map[string]service.Redirect{}
+	for _, d := range domains {
+		if d.RedirectTo != nil && byID[*d.RedirectTo] != "" {
+			redirects[d.Hostname] = service.Redirect{Target: byID[*d.RedirectTo], Permanent: d.RedirectPermanent}
+		}
+	}
+	return hostnames, certified, redirects
 }
 
 // verifySignature validates the X-Hub-Signature-256 header sent by GitHub.

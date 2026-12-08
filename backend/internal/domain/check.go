@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,10 @@ type Prober interface {
 	// Certificate is the leaf address:443 presents for serverName, and
 	// whether it verifies for that name against the system's roots.
 	Certificate(ctx context.Context, address, serverName string) (*x509.Certificate, bool, error)
+	// Redirect is the status and Location address:443 answers a GET of
+	// https://host/ with, redirects not followed. With verify, only over
+	// a certificate that is valid for host.
+	Redirect(ctx context.Context, address, host string, verify bool) (status int, location string, err error)
 }
 
 // DNS states.
@@ -72,6 +77,13 @@ const (
 	CertUnknown = "unknown" // the server could not be reached
 )
 
+// Redirect states, of a domain that redirects and is routed.
+const (
+	RedirectOK      = "ok"      // it sends a visitor to https://<target>/
+	RedirectWrong   = "wrong"   // it answers anything else
+	RedirectUnknown = "unknown" // the server could not be asked
+)
+
 type DomainCheck struct {
 	ID        string   `json:"id"`
 	Hostname  string   `json:"hostname"`
@@ -83,6 +95,14 @@ type DomainCheck struct {
 	Issuer      string     `json:"issuer,omitempty"`
 	// Routed: the running container is routed for it now.
 	Routed bool `json:"routed"`
+	// RoutedRedirectTo is the hostname the running container's routes send
+	// it to; nil when they serve it, or don't route it.
+	RoutedRedirectTo *string `json:"routed_redirect_to"`
+	// Redirect: what the server answers for it, when it redirects and is
+	// routed ("" otherwise).
+	Redirect string `json:"redirect,omitempty"`
+	// RedirectStatus is the HTTP status it answered with, when it answered.
+	RedirectStatus int `json:"redirect_status,omitempty"`
 }
 
 type CheckServer struct {
@@ -176,10 +196,19 @@ func (c *Checker) Check(ctx context.Context, serviceID, orgID string) (*Check, e
 
 	// One goroutine per domain, at most checkConcurrency at once; each
 	// writes only its own slot, and all are done before Check returns.
+	hostnames := make(map[string]string, len(domains)) // id → hostname: a redirect's target
+	for _, d := range domains {
+		hostnames[d.ID] = d.Hostname
+	}
 	sem := make(chan struct{}, checkConcurrency)
 	var wg sync.WaitGroup
 	for i, d := range domains {
-		isRouted := running && slices.Contains(routed, d.Hostname)
+		routedTo, isRouted := routed[d.Hostname]
+		isRouted = isRouted && running
+		target := ""
+		if d.RedirectTo != nil {
+			target = hostnames[*d.RedirectTo]
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -190,22 +219,27 @@ func (c *Checker) Check(ctx context.Context, serviceID, orgID string) (*Check, e
 				return
 			}
 			defer func() { <-sem }()
-			out.Domains[i] = c.checkOne(ctx, d, facts.Address, isRouted)
+			out.Domains[i] = c.checkOne(ctx, d, facts.Address, isRouted, target)
+			if isRouted && routedTo != "" {
+				out.Domains[i].RoutedRedirectTo = &routedTo
+			}
 		}()
 	}
 	wg.Wait()
 
 	if running {
-		for _, h := range routed {
+		for h := range routed {
 			if !slices.ContainsFunc(domains, func(d Domain) bool { return d.Hostname == h }) {
 				out.RoutedRemoved = append(out.RoutedRemoved, h)
 			}
 		}
+		slices.Sort(out.RoutedRemoved)
 	}
 	return out, nil
 }
 
-func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed bool) DomainCheck {
+// checkOne checks d; target is the hostname it redirects to ("" none).
+func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed bool, target string) DomainCheck {
 	res := DomainCheck{ID: d.ID, Hostname: d.Hostname, Addresses: []string{}, Routed: routed, Certificate: CertNone}
 	// A wildcard is looked up, and asked for its certificate, as a name
 	// one label below it that has no record of its own.
@@ -235,9 +269,23 @@ func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed
 	}
 	if address == "" {
 		res.Certificate = CertUnknown
+		if target != "" {
+			res.Redirect = RedirectUnknown
+		}
 		return res
 	}
 	cert, verified, err := c.probe.Certificate(ctx, address, name)
+	if target != "" {
+		// Over the certificate when the server presents a valid one.
+		// Without one (none issued yet, lapsed, a server the service just
+		// moved to) the redirect is still worth reading.
+		status, location, rerr := c.probe.Redirect(ctx, address, d.Hostname, err == nil && verified)
+		res.Redirect = RedirectUnknown
+		if rerr == nil {
+			res.Redirect = redirectAnswer(status, location, target)
+			res.RedirectStatus = status
+		}
+	}
 	switch {
 	case err != nil:
 		res.Certificate = CertUnknown
@@ -259,6 +307,15 @@ func (c *Checker) checkOne(ctx context.Context, d Domain, address string, routed
 		}
 	}
 	return res
+}
+
+// redirectAnswer is ok when a GET of / was sent on to https://<target>/,
+// permanently or not.
+func redirectAnswer(status int, location, target string) string {
+	if status >= 300 && status < 400 && location == "https://"+target+"/" {
+		return RedirectOK
+	}
+	return RedirectWrong
 }
 
 // compareA says where a name's IPv4 records point against the server's
@@ -304,6 +361,34 @@ func (NetProber) LookupHost(ctx context.Context, host string) ([]string, error) 
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	return net.DefaultResolver.LookupHost(ctx, host)
+}
+
+func (NetProber) Redirect(ctx context.Context, address, host string, verify bool) (int, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	client := &http.Client{
+		Transport: &http.Transport{
+			// The service's own server, whatever the name resolves to.
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(address, "443"))
+			},
+			// Unverified, only the status and Location are read, from the
+			// service's own server, and nothing is sent but the GET.
+			TLSClientConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: !verify}, //nolint:gosec // see above
+			DisableKeepAlives: true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location"), nil
 }
 
 func (NetProber) Certificate(ctx context.Context, address, serverName string) (*x509.Certificate, bool, error) {

@@ -1664,7 +1664,7 @@ func (s *Service) Trigger(ctx context.Context, input TriggerInput) (*Deployment,
 	input.settings = s.shippedSettings(ctx, input)
 	input.reservedMB = s.reservedBy(ctx, input)
 	if input.SourceType == "docker-compose" {
-		input.EnvVars = withServiceURL(input.EnvVars, input.Domains, input.AccessControl.Certified)
+		input.EnvVars = withServiceURL(input.EnvVars, input.AccessControl.Serving(input.Domains), input.AccessControl.Certified)
 	}
 	decision, refusal := s.precheck(ctx, input)
 	var line context.Context

@@ -16,6 +16,9 @@ export interface Domain {
     certificate_at: string | null;
     /** Under sslip.io: for a first look (D-150). */
     temporary: boolean;
+    /** The domain of the same service its visitors are sent to; null serves the app. */
+    redirect_to: string | null;
+    redirect_permanent: boolean;
     created_at: string;
     updated_at: string;
 }
@@ -30,6 +33,8 @@ export interface WorkspaceDomain {
     routed_at: string | null;
     certificate_at: string | null;
     temporary: boolean;
+    redirect_to: string | null;
+    redirect_permanent: boolean;
     service_id: string;
     service_name: string;
     scope: "environment" | "project" | "org";
@@ -50,10 +55,17 @@ export const domainService = {
         fetchAPI<Domain[]>(`/api/v1/services/${serviceId}/domains`),
 
     /** Traefik serves every domain over HTTPS with a Let's Encrypt certificate. */
-    create: (serviceId: string, hostname: string, tlsEnabled = true) =>
+    create: (serviceId: string, hostname: string, redirect?: Redirect) =>
         fetchAPI<Domain>(`/api/v1/services/${serviceId}/domains`, {
             method: "POST",
-            body: JSON.stringify({ hostname, tls_enabled: tlsEnabled }),
+            body: JSON.stringify({ hostname, tls_enabled: true, ...(redirect && { redirect_to: redirect.to, redirect_permanent: redirect.permanent }) }),
+        }),
+
+    /** Redirects the domain to another of the service's (to), or serves the app again (null). */
+    setRedirect: (serviceId: string, domainId: string, to: string | null, permanent?: boolean) =>
+        fetchAPI<Domain>(`/api/v1/services/${serviceId}/domains/${domainId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ redirect_to: to, ...(to && { redirect_permanent: permanent }) }),
         }),
 
     /** DNS, certificate and routing of each domain, looked up now. */
@@ -65,6 +77,12 @@ export const domainService = {
             method: "DELETE",
         }),
 };
+
+/** A redirect to the domain with this id. */
+export interface Redirect {
+    to: string;
+    permanent: boolean;
+}
 
 export type DNSState = "here" | "elsewhere" | "none" | "unknown";
 export type CertState = "valid" | "invalid" | "none" | "unknown";
@@ -93,6 +111,12 @@ export interface DomainCheck {
         not_after?: string;
         issuer?: string;
         routed: boolean;
+        /** The hostname the live routes send it to; null when they serve it, or don't route it. */
+        routed_redirect_to: string | null;
+        /** What the server answers for a name that redirects and is routed. */
+        redirect?: "ok" | "wrong" | "unknown";
+        /** The HTTP status of that answer. */
+        redirect_status?: number;
     }[];
     /** Still routed by the running container, no longer the service's. */
     routed_removed: string[];

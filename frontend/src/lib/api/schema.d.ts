@@ -2522,12 +2522,16 @@ export interface paths {
         post?: never;
         /**
          * Remove a domain
-         * @description In the audit log as service.domain_removed, with its hostname.
+         * @description 409 with data.code domain_is_redirect_target while other domains redirect to it. In the audit log as service.domain_removed, with its hostname.
          */
         delete: operations["deleteServicesServiceidDomainsId"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Redirect a domain, or serve the app on it
+         * @description Sends the domain's visitors to another domain of the same service, from http and https in one hop, keeping the path and query; redirect_to null serves the app again. Traefik follows at the service's next deploy. Refused with data.code redirect_target_invalid (400: not another domain of this service), redirect_wildcard (400), redirect_temporary (400: an sslip.io name), redirect_loop (400 for itself, 409 when the target redirects back), redirect_chain (409: the target redirects, or others redirect to this one). In the audit log as service.domain_redirect_changed, with hostname, redirect_to_hostname (null when it serves) and permanent.
+         */
+        patch: operations["patchServicesServiceidDomainsId"];
         trace?: never;
     };
     "/api/v1/services/{serviceID}/env-vars/{key}": {
@@ -4497,7 +4501,7 @@ export interface paths {
         put?: never;
         /**
          * Add a domain to a service
-         * @description 409 when the service has no port, or with data.code hostname_taken when another service on the instance has the hostname. In the audit log as service.domain_added, with the hostname.
+         * @description 409 when the service has no port, or with data.code hostname_taken when another service on the instance has the hostname. With redirect_to, refused with data.code redirect_target_invalid (400: not another domain of this service), redirect_wildcard (400), redirect_temporary (400: an sslip.io name), redirect_loop (400 for itself, 409 when the target redirects back), redirect_chain (409: the target redirects, or others redirect to this one). In the audit log as service.domain_added, with the hostname.
          */
         post: operations["postServicesServiceidDomains"];
         delete?: never;
@@ -9951,6 +9955,10 @@ export interface components {
             certificate_at: string | null;
             /** @description Under sslip.io (D-150). */
             temporary: boolean;
+            /** @description The id of the service's domain its visitors are sent to, keeping the path and query; null serves the app. */
+            redirect_to: string | null;
+            /** @description A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to. */
+            redirect_permanent: boolean;
             service_id: string;
             service_name: string;
             scope: string;
@@ -9961,7 +9969,18 @@ export interface components {
         };
         DomainCreateInput: {
             hostname: string;
-            tls_enabled?: boolean;
+            /** @default true */
+            tls_enabled: boolean;
+            /** @description Redirect to this domain of the same service instead of serving the app. Adding a name with its www, the target is added first. */
+            redirect_to?: string | null;
+            /** @default true */
+            redirect_permanent: boolean;
+        };
+        DomainRedirectInput: {
+            /** @description The id of another domain of the same service, or null to serve the app. */
+            redirect_to: string | null;
+            /** @description Permanent or temporary; left out, the domain keeps the kind it had (a new domain's is permanent). */
+            redirect_permanent?: boolean;
         };
         Domain: {
             id: string;
@@ -9983,6 +10002,10 @@ export interface components {
             certificate_at: string | null;
             /** @description Under sslip.io (D-150). */
             temporary: boolean;
+            /** @description The id of the service's domain its visitors are sent to, keeping the path and query; null serves the app. */
+            redirect_to: string | null;
+            /** @description A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to. */
+            redirect_permanent: boolean;
         };
         CheckServer: {
             name: string;
@@ -10005,6 +10028,15 @@ export interface components {
             not_after?: string | null;
             issuer?: string;
             routed: boolean;
+            /** @description The hostname the running container's routes send it to; null when they serve it, or don't route it. Differs from the domain's redirect_to until the next deploy. */
+            routed_redirect_to: string | null;
+            /**
+             * @description What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise.
+             * @enum {string}
+             */
+            redirect?: "ok" | "wrong" | "unknown";
+            /** @description The HTTP status the server answered that request with (200, 308). Present when redirect is ok or wrong. */
+            redirect_status?: number;
         };
         Check: {
             /** Format: date-time */
@@ -16282,6 +16314,41 @@ export interface operations {
             };
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    patchServicesServiceidDomainsId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceID: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainRedirectInput"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Domain"];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

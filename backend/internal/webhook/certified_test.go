@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Nickpap21/toft/backend/internal/deployment"
+	"github.com/Nickpap21/toft/backend/internal/deploypolicy"
 	domainPkg "github.com/Nickpap21/toft/backend/internal/domain"
 	"github.com/Nickpap21/toft/backend/internal/service"
 	"github.com/stretchr/testify/assert"
@@ -45,4 +46,18 @@ func TestInputForTokenOnlyRegistryLogin(t *testing.T) {
 
 	in = h.inputFor(context.Background(), &service.Service{ID: "0123456789abcdef", RegistryUsername: "bot"}, "org-a", nil, "")
 	assert.Nil(t, in.RegistryAuth, "a username alone is no login")
+}
+
+// A deploy learns which names redirect and where (their target's hostname),
+// and TOFT_URL is a name that serves, never one that redirects.
+func TestInputForRedirects(t *testing.T) {
+	apex := "d-apex"
+	h := &Handler{log: zap.NewNop(), domainSvc: domainPkg.NewService(certDomains{domains: []domainPkg.Domain{
+		{ID: "d-www", Hostname: "www.shop.example.com", RedirectTo: &apex, RedirectPermanent: true},
+		{ID: apex, Hostname: "shop.example.com"},
+	}}, nil, zap.NewNop())}
+	in := h.inputFor(context.Background(), &service.Service{ID: "0123456789abcdef"}, "org-a", nil, "")
+	assert.Equal(t, []string{"www.shop.example.com", "shop.example.com"}, in.Domains)
+	assert.Equal(t, map[string]service.Redirect{"www.shop.example.com": {Target: "shop.example.com", Permanent: true}}, in.AccessControl.Redirects)
+	assert.Equal(t, "https://shop.example.com", deploypolicy.ServiceURL(in.AccessControl.Serving(in.Domains), in.AccessControl.Certified))
 }

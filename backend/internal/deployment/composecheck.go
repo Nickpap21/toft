@@ -61,7 +61,7 @@ func (s *Service) CheckCompose(ctx context.Context, who serviceManager.DeployCal
 		s.log.Error("failed to fetch env vars for a compose check", zap.Error(err), zap.String("service_id", serviceID))
 		return nil, &refusal{refusedFailed, "failed to load the service's variables"}
 	}
-	hostnames, certified := s.hostnamesForService(ctx, serviceID)
+	hostnames, certified, redirects := s.hostnamesForService(ctx, serviceID)
 	run, done, err := s.policy.StartComposeCheck(serviceID)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ func (s *Service) CheckCompose(ctx context.Context, who serviceManager.DeployCal
 		GitBranch:       svc.GitBranch,
 		GitUsername:     svc.GitUsername,
 		GitToken:        svc.GitToken,
-		EnvVars:         withServiceURL(envVars, hostnames, certified),
+		EnvVars:         withServiceURL(envVars, serviceManager.AccessControl{Redirects: redirects}.Serving(hostnames), certified),
 	}
 	go func() {
 		done(s.checkCompose(context.WithoutCancel(ctx), in, svc.ServerID == "", who.UserID))

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceDomain } from "@/lib/api/domain.service";
-import { needOf, recordOf, type Fact, type Server } from "./domains-view";
+import { needOf, pairByDefault, recordOf, wwwOther, type Fact, type Server } from "./domains-view";
 
 const now = Date.parse("2026-10-14T12:00:00Z");
 const d = (hostname: string, extra: Partial<WorkspaceDomain> = {}): WorkspaceDomain => ({
-  id: "d", hostname, created_at: "2026-10-14T11:40:00Z", created_by: "sam", routed_at: null, certificate_at: null, temporary: false, service_id: "s",
+  id: "d", hostname, created_at: "2026-10-14T11:40:00Z", created_by: "sam", routed_at: null, certificate_at: null, temporary: false, redirect_to: null, redirect_permanent: false, service_id: "s",
   service_name: "web", scope: "environment", project_id: "p", project_name: "marketing-site", environment_name: "production", server_id: "srv",
   ...extra,
 });
-const f = (extra: Partial<Fact>): Fact => ({ id: "d", hostname: "x", dns: "here", addresses: ["203.0.113.11"], certificate: "valid", not_after: "2026-12-30T00:00:00Z", routed: true, ...extra });
+const f = (extra: Partial<Fact>): Fact => ({ id: "d", hostname: "x", dns: "here", addresses: ["203.0.113.11"], certificate: "valid", not_after: "2026-12-30T00:00:00Z", routed: true, routed_redirect_to: null, ...extra });
 const srv: Server = { name: "fsn1-prod-02", address: "203.0.113.11", wildcards_ok: false, owner: true };
 
 describe("needOf", () => {
@@ -53,5 +53,22 @@ describe("needOf", () => {
 
   it("writes the record to create", () => {
     expect(recordOf("api.storefront.dev", "203.0.113.10")).toBe("api.storefront.dev  A  203.0.113.10");
+  });
+});
+
+describe("the www pair", () => {
+  it("names the other half both ways, and nothing for a wildcard or half a name", () => {
+    expect(wwwOther("example.com")).toBe("www.example.com");
+    expect(wwwOther("www.example.com")).toBe("example.com");
+    expect(wwwOther("api.example.com")).toBe("www.api.example.com");
+    expect(wwwOther("*.example.com")).toBe("");
+    expect(wwwOther("example")).toBe("");
+    expect(wwwOther("www.com")).toBe("");
+    expect(wwwOther("")).toBe("");
+  });
+  it("is offered ticked only for www. and for two labels", () => {
+    expect(pairByDefault("example.com")).toBe(true);
+    expect(pairByDefault("www.shop.example.com")).toBe(true);
+    expect(pairByDefault("api.example.com")).toBe(false);
   });
 });

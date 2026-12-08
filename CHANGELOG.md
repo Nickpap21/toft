@@ -6,6 +6,31 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
+## Unreleased
+
+A domain can redirect to another domain of the same service: `www` to the
+bare name, or the other way round. One migration (0090). Nothing to do when
+upgrading.
+
+- **Redirects.** Add domain offers a name's `www` pair and which of the two
+  redirects; **Redirect to…** and **Serve the app** in a domain's menu change
+  one the service already has. Permanent or temporary, with the path and
+  query kept, and a certificate for each name. A redirect starts at the
+  service's next deploy. A domain that others redirect to can't be removed
+  while they do. The Domains guide has the rules.
+- **The domain check says whether a redirect works**: what the name answers
+  with when it isn't the redirect, and when the check couldn't tell.
+- **The API:** `redirect_to` and `redirect_permanent` on a domain, in
+  `POST /services/{serviceID}/domains` and the new
+  `PATCH /services/{serviceID}/domains/{id}`; `DELETE` answers 409
+  `domain_is_redirect_target` for a domain others redirect to.
+- **A compose stack's `TOFT_URL`** is a domain that serves the app, never
+  one that redirects.
+- **Fixed:** a domain created through the API without `tls_enabled` was
+  stored with it off; it is on unless the request says otherwise.
+- A server whose agent is older than the panel refuses to deploy a service
+  with a redirect until the agent has upgraded, which it does on its own.
+
 ## 1.2.8 (2026-12-01)
 
 A security fix, Critical: a Compose stack could read the files of the

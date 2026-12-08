@@ -32,6 +32,10 @@ type Domain struct {
 	CertificateAt *time.Time `json:"certificate_at"`
 	// Temporary: under sslip.io (D-150).
 	Temporary bool `json:"temporary"`
+	// RedirectTo is the id of the service's domain its visitors are sent
+	// to, keeping the path and query; nil serves the app (0090).
+	RedirectTo        *string `json:"redirect_to"`
+	RedirectPermanent bool    `json:"redirect_permanent"`
 }
 
 // WorkspaceDomain is a domain on the workspace's Domains page (D-48),
@@ -45,8 +49,11 @@ type WorkspaceDomain struct {
 	// CertificateAt and Temporary as on Domain.
 	CertificateAt *time.Time `json:"certificate_at"`
 	Temporary     bool       `json:"temporary"`
-	ServiceID     string     `json:"service_id"`
-	Service       string     `json:"service_name"`
+	// RedirectTo and RedirectPermanent as on Domain.
+	RedirectTo        *string `json:"redirect_to"`
+	RedirectPermanent bool    `json:"redirect_permanent"`
+	ServiceID         string  `json:"service_id"`
+	Service           string  `json:"service_name"`
 	// Scope is the service's: environment, project or org (a workspace
 	// service, which has no project).
 	Scope       string `json:"scope"`
@@ -97,4 +104,15 @@ type CreateInput struct {
 	// or a wildcard "*.example.com".
 	Hostname   string `json:"hostname" binding:"required,max=253"`
 	TLSEnabled bool   `json:"tls_enabled"`
+	// RedirectTo makes it redirect to another of the service's domains
+	// (checkRedirect); RedirectPermanent nil is permanent.
+	RedirectTo        *string `json:"redirect_to"`
+	RedirectPermanent *bool   `json:"redirect_permanent"`
+}
+
+// RedirectInput sets where a domain's visitors go: RedirectTo nil serves
+// the app; RedirectPermanent nil keeps the kind it had.
+type RedirectInput struct {
+	RedirectTo        *string
+	RedirectPermanent *bool
 }

@@ -5,10 +5,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, Check, Clock, Copy, ExternalLink, Layers, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Clock, Copy, ExternalLink, Layers, Minus, MoreHorizontal, X } from "lucide-react";
 import { LoadFailed, readFailed } from "@/components/shell/unreachable";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -23,12 +22,17 @@ import type { Server } from "@/lib/api/server.service";
 import { ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { isStoppable } from "@/lib/status";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TEMPORARY_NOTE, TemporaryChip, domainURL } from "@/components/ui/temporary-chip";
+import { AddDomain, RedirectsTo } from "@/app/domains/add-domain";
+import { RedirectDialog, RefusedRemoval, ServeDialog, canTarget } from "./redirect-dialogs";
 
 // Settings → Domains (board: private/design/canvas/ReworkServiceSettings.dc.html,
 // D-155): the card's body below its header. Every domain with its DNS and
 // certificate, looked up when the page opens (GET …/domains/check), the port
-// and routing fields (children), and where to point DNS.
+// and routing fields (children), and where to point DNS. Redirects (board:
+// DomainRedirects.dc.html): a name sends its visitors to another of the
+// service's, from its row's menu.
 
 const mono = "font-mono text-xs";
 const help = "text-xs leading-[17px] text-muted";
@@ -62,8 +66,9 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
     : service.network_alias
       ? `${service.network_alias}:${service.port}`
       : `port ${service.port}`;
-  const [hostname, setHostname] = useState("");
   const [removing, setRemoving] = useState<Domain | null>(null);
+  const [redirecting, setRedirecting] = useState<Domain | null>(null);
+  const [serving, setServing] = useState<Domain | null>(null);
 
   const listRead = useQuery({
     queryKey: ["domains", serviceId],
@@ -85,21 +90,6 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
     queryClient.invalidateQueries({ queryKey: ["domains", serviceId] });
     queryClient.invalidateQueries({ queryKey: ["domain-check", serviceId] });
   };
-  const close = () => {
-    onAdding(false);
-    setHostname("");
-  };
-  // The variable: Add and deploy (D-145), which deploys once it is added.
-  const create = useMutation<Domain, Error, boolean>({
-    mutationFn: () => domainService.create(serviceId, hostname.trim()),
-    onSuccess: (_d, deploy) => {
-      toast.success(`${hostname.trim().toLowerCase()} added${deploy ? "" : `: it is routed from ${name}'s next deploy`}`);
-      close();
-      invalidate();
-      if (deploy) onDeploy();
-    },
-    onError: (err: unknown) => toast.error(err instanceof ApiError ? err.message : "Failed to add the domain"),
-  });
   const remove = useMutation({
     mutationFn: (d: Domain) => domainService.delete(serviceId, d.id),
     onSuccess: (_v, d) => {
@@ -107,17 +97,45 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
       setRemoving(null);
       invalidate();
     },
-    onError: (err: unknown) => toast.error(err instanceof ApiError ? err.message : "Failed to remove the domain"),
+    // Someone redirected a name to it meanwhile: the list, read again, says which.
+    onError: (err: unknown) =>
+      err instanceof ApiError && (err.body as { data?: { code?: string } } | null)?.data?.code === "domain_is_redirect_target"
+        ? invalidate()
+        : toast.error(err instanceof ApiError ? err.message : "Failed to remove the domain"),
   });
 
-  // What waits for the next deploy: domains not routed yet, and names still
-  // routed though removed. Only known while something runs.
-  const added = check?.routing_known ? (domains ?? []).filter((d) => !facts.get(d.id)?.routed) : [];
+  const list = domains ?? [];
+  const hostOf = (id: string | null) => list.find((t) => t.id === id)?.hostname ?? "";
+  const sourcesOf = (d: Domain) => list.filter((s) => s.redirect_to === d.id);
+  /** Why this name can't redirect; "" when it can. */
+  const whyNot = (d: Domain) => {
+    const n = sourcesOf(d).length;
+    return d.hostname.startsWith("*.")
+      ? "A wildcard can't redirect."
+      : d.temporary
+      ? "A temporary name can't redirect."
+      : n > 0
+      ? `${n === 1 ? "1 name redirects" : `${n} names redirect`} here, and a redirect can't lead to another redirect.`
+      : list.some((t) => t.id !== d.id && canTarget(t))
+      ? ""
+      : `${name} has no other name to redirect to.`;
+  };
+
+  // What waits for the next deploy: domains not routed yet, names still
+  // routed though removed, and routed names that redirect, or serve, other
+  // than saved. Only known while something runs.
+  const waits = (d: Domain) => !facts.get(d.id)?.routed || (facts.get(d.id)?.routed_redirect_to ?? "") !== hostOf(d.redirect_to);
+  const added = check?.routing_known ? list.filter(waits) : [];
+  const rerouted = added.filter((d) => facts.get(d.id)?.routed);
   const removed = check?.routing_known ? check.routed_removed : [];
   const changes = added.length + removed.length;
-
-  const wildcard = hostname.trim().startsWith("*.");
-  const list = domains ?? [];
+  const deployable = canDeploy && !deployBusy;
+  const saved = (deploy: boolean) => {
+    setRedirecting(null);
+    setServing(null);
+    invalidate();
+    if (deploy) onDeploy();
+  };
 
   return (
     <>
@@ -129,7 +147,16 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
               {changes === 1 ? "1 change waits" : `${changes} changes wait`} for the next deploy:
             </span>{" "}
             {[
-              ...added.map((d) => <><span className={mono}>{d.hostname}</span> is added</>),
+              // Redirects first, as the board lists them.
+              ...[...added].sort((a, b) => Number(!a.redirect_to) - Number(!b.redirect_to)).map((d) =>
+                d.redirect_to ? (
+                  <><span className={mono}>{d.hostname}</span> redirects to <span className={mono}>{hostOf(d.redirect_to)}</span></>
+                ) : rerouted.includes(d) ? (
+                  <><span className={mono}>{d.hostname}</span> serves {name} again</>
+                ) : (
+                  <><span className={mono}>{d.hostname}</span> is added</>
+                ),
+              ),
               ...removed.map((h) => <><span className={mono}>{h}</span> is removed</>),
             ].map((el, i, all) => (
               <span key={i}>
@@ -138,7 +165,13 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
               </span>
             ))}
             Until {name} deploys, Traefik{" "}
-            {added.length > 0 && removed.length === 0
+            {rerouted.length > 0
+              ? changes > 1
+                ? `routes ${changes === 2 ? "both" : "them"} as before`
+                : rerouted[0].redirect_to
+                ? `serves ${name} on it`
+                : "still redirects it"
+              : added.length > 0 && removed.length === 0
               ? `doesn't route ${added.length === 1 ? "it" : "them"}`
               : removed.length > 0 && added.length === 0
               ? `still routes ${removed.length === 1 ? "it" : "them"}`
@@ -184,6 +217,8 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
               {list.map((d) => {
                 const f = facts.get(d.id);
                 const isWild = d.hostname.startsWith("*.");
+                const sources = sourcesOf(d).length;
+                const why = whyNot(d);
                 return (
                   <tr
                     key={d.id}
@@ -195,17 +230,23 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                         {isWild && <span className="text-xs text-muted">wildcard</span>}
                         {d.temporary && <TemporaryChip />}
                       </span>
+                      {d.redirect_to && (
+                        <span className="mt-0.5 block">
+                          <RedirectsTo to={hostOf(d.redirect_to)} kind={d.redirect_permanent ? "permanent" : "temporary"} />
+                        </span>
+                      )}
                       <span className="mt-0.5 block text-xs text-muted">
                         Added{d.created_by ? ` by ${d.created_by}` : ""} on {d.created_at.slice(0, 10)}
                         {f?.routed && d.routed_at ? ` · routed since ${d.routed_at.slice(0, 10)}` : ""}
+                        {sources > 0 && ` · ${sources === 1 ? "1 name redirects" : `${sources} names redirect`} here`}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 align-middle max-sm:p-0">
-                      <DomainStatus f={f} d={d} checking={checking && !f} known={!!check?.routing_known} running={running} address={address} now={checkedAt} />
+                      <DomainStatus f={f} d={d} to={hostOf(d.redirect_to)} serverName={serverName} checking={checking && !f} known={!!check?.routing_known} running={running} address={address} now={checkedAt} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right align-middle max-sm:self-start max-sm:p-0">
                       <span className="inline-flex gap-1">
-                        {!isWild && f?.routed && (
+                        {!isWild && !d.redirect_to && f?.routed && !f.routed_redirect_to && (
                           <a
                             href={domainURL(d)}
                             target="_blank"
@@ -217,9 +258,38 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                           </a>
                         )}
                         {canDeploy && (
-                          <button type="button" aria-label={`Remove ${d.hostname}`} onClick={() => setRemoving(d)} className={ghost}>
-                            Remove
-                          </button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger aria-label={`More for ${d.hostname}`} className={cn(ghost, "w-[30px] px-0 data-[state=open]:bg-raised pointer-coarse:min-w-11")}>
+                              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className={why ? "w-[280px]" : "min-w-[208px]"}>
+                              <DropdownMenuItem
+                                disabled={!!why}
+                                onSelect={() => setRedirecting(d)}
+                                className={why ? "items-start whitespace-normal data-[disabled]:text-muted data-[disabled]:opacity-100" : ""}
+                              >
+                                <ArrowRight className={cn("h-3.5 w-3.5 flex-none", why && "mt-[3px]")} aria-hidden="true" />
+                                {why ? (
+                                  <span className="flex flex-col gap-px">
+                                    <span>Redirect to…</span>
+                                    <span className="text-xs leading-4">{why}</span>
+                                  </span>
+                                ) : (
+                                  "Redirect to…"
+                                )}
+                              </DropdownMenuItem>
+                              {d.redirect_to && (
+                                <DropdownMenuItem onSelect={() => setServing(d)}>
+                                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Serve the app
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => setRemoving(d)} className="text-status-failed-fg focus:text-status-failed-fg">
+                                Remove…
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         )}
                       </span>
                     </td>
@@ -231,8 +301,8 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
           {service.port > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-subtle px-4 py-2.5 text-xs text-muted">
               <span className="min-w-0 flex-[1_1_320px]">
-                Adding or removing a domain takes effect at {name}&apos;s next deploy. DNS and certificates are checked when this page
-                opens{check ? <>: last at {new Date(check.checked_at).toTimeString().slice(0, 5)}.</> : checking ? ": checking…" : "."}
+                Adding, removing or redirecting a domain takes effect at {name}&apos;s next deploy. DNS, certificates and redirects are checked when
+                this page opens{check ? <>: last at {new Date(check.checked_at).toTimeString().slice(0, 5)}.</> : checking ? ": checking…" : "."}
                 {list.some((d) => d.temporary) && ` A temporary name under sslip.io is ${TEMPORARY_NOTE.charAt(0).toLowerCase()}${TEMPORARY_NOTE.slice(1)}`}
               </span>
               <button type="button" className={outline} disabled={checking} onClick={() => refetch()}>
@@ -348,73 +418,59 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
         )}
       </div>
 
-      <Dialog open={adding} onOpenChange={(o) => { if (!create.isPending && !o) close(); }}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Add a domain to {name}</DialogTitle>
-            <DialogDescription>
-              Traefik on {serverName} starts routing it to {target} at {name}&apos;s next deploy, and asks Let&apos;s Encrypt for its
-              certificate at that deploy, so point the record here first.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(e) => { e.preventDefault(); if (hostname.trim()) create.mutate(canDeploy && !deployBusy); }}
-          >
-            <label htmlFor="add-domain" className="text-[13px] font-medium text-fg">Domain</label>
-            <Input
-              id="add-domain"
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              aria-describedby="add-help"
-              className="font-mono"
-            />
-            <p id="add-help" className="text-xs leading-[17px] text-muted">
-              An exact name, such as <span className={mono}>app.example.com</span>, or a wildcard, <span className={mono}>*.example.com</span>,
-              which routes every name one level below it that has no route of its own. Saved in lower case.
-            </p>
-            {hostname.trim() && (
-              <dl className="flex flex-col gap-2 rounded-lg border border-subtle bg-raised/50 p-3 text-[13px]">
-                <div className="grid grid-cols-[84px_1fr] gap-2">
-                  <dt className="text-muted">DNS</dt>
-                  <dd className="text-fg/85">
-                    Create an A record for <span className={mono}>{hostname.trim().toLowerCase()}</span>
-                    {address ? <> pointing at <span className={mono}>{address}</span></> : ` pointing at ${serverName}`}.
-                  </dd>
-                </div>
-                <div className="grid grid-cols-[84px_1fr] gap-2">
-                  <dt className="text-muted">Certificate</dt>
-                  <dd className={cn(wildcard && !check?.server.wildcards_ok ? "text-status-pending-fg" : "text-fg/85")}>
-                    {!wildcard
-                      ? "HTTP-01 at the deploy: nothing to set up."
-                      : check?.server.wildcards_ok
-                      ? <>A wildcard needs DNS-01. {serverName} has a DNS provider{check.server.dns_provider ? <>, <span className={mono}>{check.server.dns_provider}</span></> : ""}.</>
-                      : `A wildcard needs DNS-01, and ${serverName} has no DNS provider: deploys with it are refused until it has one.`}
-                  </dd>
-                </div>
-              </dl>
-            )}
-            <DialogFooter className="mt-1">
-              <Button type="button" variant="ghost" className="sm:mr-auto" onClick={close} disabled={create.isPending}>Cancel</Button>
-              {canDeploy && !deployBusy ? (
-                <>
-                  <Button type="button" variant="outline" onClick={() => create.mutate(false)} disabled={!hostname.trim() || create.isPending}>Add only</Button>
-                  <Button type="submit" disabled={!hostname.trim() || create.isPending}>
-                    {create.isPending ? "Adding…" : `Add and deploy ${name}${deployConfirms ? "…" : ""}`}
-                  </Button>
-                </>
-              ) : (
-                <Button type="submit" disabled={!hostname.trim() || create.isPending}>{create.isPending ? "Adding…" : "Add domain"}</Button>
-              )}
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {adding && (
+        <AddDomain
+          svc={service}
+          serverName={serverName}
+          names={list}
+          title={`Add a domain to ${name}`}
+          description={
+            <>
+              Traefik on {serverName} starts routing it to {target} at {name}&apos;s next deploy, and asks Let&apos;s Encrypt for its certificate at that deploy, so point
+              the record here first.
+            </>
+          }
+          hostLabel="Domain"
+          deployable={deployable}
+          confirms={!!deployConfirms}
+          onClose={() => onAdding(false)}
+          onAdded={(deploy) => {
+            onAdding(false);
+            invalidate();
+            if (deploy) onDeploy();
+          }}
+        />
+      )}
+      {redirecting && (
+        <RedirectDialog
+          d={redirecting}
+          list={list}
+          serviceId={serviceId}
+          name={name}
+          deployable={deployable}
+          confirms={!!deployConfirms}
+          onClose={() => setRedirecting(null)}
+          onSaved={saved}
+          onRefused={invalidate}
+        />
+      )}
+      {serving && (
+        <ServeDialog
+          d={serving}
+          to={hostOf(serving.redirect_to)}
+          serviceId={serviceId}
+          name={name}
+          deployable={deployable}
+          confirms={!!deployConfirms}
+          onClose={() => setServing(null)}
+          onSaved={saved}
+        />
+      )}
+      {removing && sourcesOf(removing).length > 0 && (
+        <RefusedRemoval d={removing} sources={sourcesOf(removing)} serviceId={serviceId} name={name} onClose={() => setRemoving(null)} onChanged={invalidate} />
+      )}
 
-      <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !remove.isPending) setRemoving(null); }}>
+      <Dialog open={!!removing && sourcesOf(removing).length === 0} onOpenChange={(o) => { if (!o && !remove.isPending) setRemoving(null); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Remove {removing?.hostname} from {name}?</DialogTitle>
@@ -438,21 +494,23 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
 
 type Fact = DomainCheck["domains"][number] | undefined;
 
-function Mark({ ok, text }: { ok: boolean; text: string }) {
+function Mark({ ok, text, tone }: { ok: boolean; text: string; tone?: "warn" | "unknown" }) {
+  const Icon = ok ? Check : tone === "unknown" ? Minus : X;
   return (
-    <span className={cn("inline-flex items-center gap-1", ok ? "text-status-running-fg" : "text-muted")}>
-      {ok ? <Check className="h-3 w-3" aria-hidden="true" /> : <X className="h-3 w-3" aria-hidden="true" />}
+    <span className={cn("inline-flex items-center gap-1", ok ? "text-status-running-fg" : tone === "warn" ? "text-status-pending-fg" : "text-muted")}>
+      <Icon className="h-3 w-3" aria-hidden="true" />
       {text}
     </span>
   );
 }
 
-/** The board's Status column: DNS and TLS marks, or "Waits for the next
- *  deploy", and below them what is wrong, when something is. */
-function DomainStatus({ f, d, checking, known, running, address, now }: { f: Fact; d: Domain; checking: boolean; known: boolean; running: boolean; address: string; now: number }) {
+/** The board's Status column: DNS and TLS marks, and Redirects for a name
+ *  that redirects (to: where), or "Waits for the next deploy", and below
+ *  them what is wrong, when something is. */
+function DomainStatus({ f, d, to, serverName, checking, known, running, address, now }: { f: Fact; d: Domain; to: string; serverName: string; checking: boolean; known: boolean; running: boolean; address: string; now: number }) {
   if (checking) return <span className="text-xs text-muted motion-safe:animate-pulse">Checking…</span>;
   if (!f) return <span className="text-xs text-muted">—</span>;
-  if (running && known && !f.routed)
+  if (running && known && (!f.routed || (f.routed_redirect_to ?? "") !== to))
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-status-pending-fg">
         <Clock className="h-3 w-3" aria-hidden="true" />
@@ -481,16 +539,27 @@ function DomainStatus({ f, d, checking, known, running, address, now }: { f: Fac
       : running && f.routed && d.temporary
       ? "Certificate pending: answers over HTTP meanwhile"
       : `No certificate yet: ${!running ? "the service isn't running" : f.routed ? "Let's Encrypt hasn't issued it, check the DNS" : "after DNS and the next deploy"}`;
-  const problems = [dns, tls, !running || !known ? `Not running: routed once ${running ? "it runs" : "deployed"}` : ""].filter(Boolean);
+  // What the server answered for it: 200 behind a proxy that serves the name
+  // itself, or a redirect to somewhere else.
+  const redirect =
+    !to || !f.redirect || f.redirect === "ok"
+      ? ""
+      : f.redirect === "unknown"
+      ? `${serverName} didn't answer in time, so the redirect couldn't be confirmed.`
+      : `${f.redirect_status && (f.redirect_status < 300 || f.redirect_status > 399) ? `Answers ${f.redirect_status} instead of redirecting` : `Redirects, but not to ${to}`}: something in front of ${serverName}, such as a Cloudflare page rule, serves it.`;
+  const problems = [dns, tls, redirect, !running || !known ? `Not running: routed once ${running ? "it runs" : "deployed"}` : ""].filter(Boolean);
   return (
     <span className="flex flex-col gap-0.5 text-xs">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
         <Mark ok={f.dns === "here"} text={d.temporary && f.dns === "here" ? "DNS (sslip.io)" : "DNS"} />
         <Mark ok={f.certificate === "valid"} text="TLS" />
+        {to && f.redirect && (
+          <Mark ok={f.redirect === "ok"} tone={f.redirect === "wrong" ? "warn" : "unknown"} text={f.redirect === "unknown" ? "Redirect not checked" : "Redirects"} />
+        )}
         {f.certificate === "valid" && until && <span className="text-muted">until {until}</span>}
       </span>
       {problems.map((p) => (
-        <span key={p} className={cn("leading-4", f.certificate === "invalid" && p === tls ? "text-status-failed-fg" : "text-muted")}>
+        <span key={p} className={cn("leading-4", f.certificate === "invalid" && p === tls ? "text-status-failed-fg" : p === redirect && f.redirect === "wrong" ? "text-status-pending-fg" : "text-muted")}>
           {p}
         </span>
       ))}

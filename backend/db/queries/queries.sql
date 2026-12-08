@@ -239,7 +239,7 @@ ORDER BY server_id NULLS FIRST, id;
 -- name: ListDomainsForService :many
 -- A service's domains, oldest first, with the name of who added each.
 SELECT d.id, d.service_id, d.hostname, d.tls_enabled, d.status, d.created_at, d.updated_at,
-       d.routed_at, d.certificate_at, COALESCE(u.name, '')::text AS created_by_name
+       d.routed_at, d.certificate_at, d.redirect_to, d.redirect_permanent, COALESCE(u.name, '')::text AS created_by_name
 FROM domains d
 LEFT JOIN users u ON u.id = d.created_by
 WHERE d.service_id = $1
@@ -249,7 +249,8 @@ ORDER BY d.hostname LIKE '%.sslip.io', d.created_at ASC; -- a person's own domai
 -- Every domain of a workspace's services, for the Domains page (D-48):
 -- environment services by their project's workspace, project and
 -- workspace services by their own. server_id is NULL on the panel host.
-SELECT d.id, d.hostname, d.created_at, d.routed_at, d.certificate_at, COALESCE(u.name, '')::text AS created_by_name,
+SELECT d.id, d.hostname, d.created_at, d.routed_at, d.certificate_at, d.redirect_to, d.redirect_permanent,
+       COALESCE(u.name, '')::text AS created_by_name,
        s.id AS service_id, s.name AS service_name, s.scope, s.server_id,
        COALESCE(e.project_id, s.project_id) AS project_id,
        COALESCE(p.name, '')::text AS project_name,
@@ -266,8 +267,25 @@ ORDER BY p.name NULLS LAST, s.name, d.hostname;
 SELECT * FROM domains WHERE hostname = $1 LIMIT 1;
 
 -- name: SaveNewDomain :one
-INSERT INTO domains (service_id, hostname, tls_enabled, created_by)
-VALUES ($1, $2, $3, $4)
+INSERT INTO domains (service_id, hostname, tls_enabled, created_by, redirect_to, redirect_permanent)
+VALUES ($1, $2, $3, $4, sqlc.narg(redirect_to), COALESCE(sqlc.narg(redirect_permanent)::boolean, TRUE))
+RETURNING *;
+
+-- name: LockServiceRedirects :exec
+-- Whoever sets a redirect on a service's domains holds this until it
+-- commits, so the next one's ListServiceRedirects sees its change, a
+-- domain added since included (no chains or loops, 0090). NO KEY UPDATE
+-- leaves inserts that reference the service (FOR KEY SHARE) alone.
+SELECT id FROM services WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: ListServiceRedirects :many
+SELECT id, hostname, redirect_to FROM domains WHERE service_id = $1;
+
+-- name: SetDomainRedirect :one
+-- redirect_permanent NULL keeps what it was.
+UPDATE domains
+SET redirect_to = sqlc.narg(redirect_to), redirect_permanent = COALESCE(sqlc.narg(redirect_permanent)::boolean, redirect_permanent), updated_at = NOW()
+WHERE id = sqlc.arg(id) AND service_id = sqlc.arg(service_id)
 RETURNING *;
 
 -- name: ListDomainsAwaitingCertificate :many

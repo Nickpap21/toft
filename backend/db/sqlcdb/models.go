@@ -306,16 +306,20 @@ type DocRef struct {
 }
 
 type Domain struct {
-	ID            pgtype.UUID        `json:"id"`
-	ServiceID     pgtype.UUID        `json:"service_id"`
-	Hostname      string             `json:"hostname"`
-	TlsEnabled    bool               `json:"tls_enabled"`
-	Status        string             `json:"status"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-	CreatedBy     pgtype.UUID        `json:"created_by"`
-	RoutedAt      pgtype.Timestamptz `json:"routed_at"`
-	CertificateAt pgtype.Timestamptz `json:"certificate_at"`
+	ID                pgtype.UUID        `json:"id"`
+	ServiceID         pgtype.UUID        `json:"service_id"`
+	Hostname          string             `json:"hostname"`
+	TlsEnabled        bool               `json:"tls_enabled"`
+	Status            string             `json:"status"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	CreatedBy         pgtype.UUID        `json:"created_by"`
+	RoutedAt          pgtype.Timestamptz `json:"routed_at"`
+	CertificateAt     pgtype.Timestamptz `json:"certificate_at"`
+	RedirectTo        pgtype.UUID        `json:"redirect_to"`
+	RedirectPermanent bool               `json:"redirect_permanent"`
+	Serves            *bool              `json:"serves"`
+	RedirectToServes  *bool              `json:"redirect_to_serves"`
 }
 
 type EnvVar struct {

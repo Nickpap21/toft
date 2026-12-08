@@ -17,8 +17,10 @@ type ServiceRouting interface {
 	// routes them to (0: none) and its server ("" the panel host).
 	DomainTarget(ctx context.Context, serviceID string) (port int, serverID string, err error)
 	// RoutedHosts are the hostnames the service's running containers are
-	// routed for now, as their labels say; running is false when none runs.
-	RoutedHosts(ctx context.Context, serviceID string) (hosts []string, running bool, err error)
+	// routed for now, as their labels say, each with the hostname it
+	// redirects to ("" when it serves the app); running is false when none
+	// runs.
+	RoutedHosts(ctx context.Context, serviceID string) (hosts map[string]string, running bool, err error)
 }
 
 type Service struct {
@@ -58,7 +60,38 @@ func (s *Service) Create(ctx context.Context, serviceID, createdBy string, input
 	if port == 0 {
 		return nil, ErrNoPort
 	}
-	return s.repo.Create(ctx, serviceID, createdBy, input)
+	return s.repo.Create(ctx, serviceID, createdBy, input, func(domains []Domain) error {
+		return checkRedirect(Domain{Hostname: input.Hostname}, *input.RedirectTo, domains)
+	})
+}
+
+// SetRedirect sends the visitors of the service's domain id to another of
+// its domains (checkRedirect), or serves the app again (RedirectTo nil).
+// It returns the domain and its target's hostname ("" none), for the
+// audit log. Traefik follows at the service's next deploy.
+func (s *Service) SetRedirect(ctx context.Context, serviceID, id string, input RedirectInput) (*Domain, string, error) {
+	var target string
+	d, err := s.repo.SetRedirect(ctx, serviceID, id, input, func(domains []Domain) error {
+		var source *Domain
+		for i := range domains {
+			if domains[i].ID == id {
+				source = &domains[i]
+			}
+		}
+		if source == nil {
+			return ErrNotFound
+		}
+		if input.RedirectTo == nil {
+			return nil
+		}
+		for _, d := range domains {
+			if d.ID == *input.RedirectTo {
+				target = d.Hostname
+			}
+		}
+		return checkRedirect(*source, *input.RedirectTo, domains)
+	})
+	return d, target, err
 }
 
 func (s *Service) List(ctx context.Context, serviceID string) ([]Domain, error) {

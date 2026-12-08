@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -1393,6 +1394,33 @@ func buildTraefikLabels(serviceID string, domains []string, port int, ac service
 
 	svcName := traefikServiceName(serviceID)
 	for i, hostname := range domains {
+		labels[fmt.Sprintf("traefik.http.services.%s.loadbalancer.server.port", svcName)] = fmt.Sprintf("%d", port)
+		if to, ok := ac.Redirects[hostname]; ok {
+			// A name that redirects (never a wildcard or a temporary name,
+			// domain.checkRedirect) has routers and a middleware named by
+			// what they do, not by the name's place in the list: a name
+			// that starts or stops redirecting, or whose redirect changes,
+			// gets new ones, and the two slots of that deploy never define
+			// one differently, which would take the name down until the
+			// previous slot is gone. Basic auth and the allowlist are the
+			// target's: the redirect comes first. Over HTTP it goes to the
+			// target in one hop.
+			sum := sha256.Sum256(fmt.Appendf(nil, "%s %t", to.Target, to.Permanent))
+			mw := fmt.Sprintf("%s-to-%x", prefix, sum[:4])
+			sum = sha256.Sum256(fmt.Appendf(nil, "%s %s %t", hostname, to.Target, to.Permanent))
+			labels[fmt.Sprintf("traefik.http.middlewares.%s.redirectregex.regex", mw)] = rollout.RedirectRegex
+			labels[fmt.Sprintf("traefik.http.middlewares.%s.redirectregex.replacement", mw)] = rollout.RedirectReplacement(to.Target)
+			labels[fmt.Sprintf("traefik.http.middlewares.%s.redirectregex.permanent", mw)] = strconv.FormatBool(to.Permanent)
+			router := fmt.Sprintf("%s-%x-redirect", prefix, sum[:4])
+			labels[fmt.Sprintf("traefik.http.routers.%s.rule", router)] = fmt.Sprintf("Host(`%s`)", hostname)
+			labels[fmt.Sprintf("traefik.http.routers.%s.entrypoints", router)] = "websecure"
+			labels[fmt.Sprintf("traefik.http.routers.%s.tls.certresolver", router)] = "letsencrypt"
+			labels[fmt.Sprintf("traefik.http.routers.%s.middlewares", router)] = "secure-headers@file," + mw
+			labels[fmt.Sprintf("traefik.http.routers.%s-http.rule", router)] = fmt.Sprintf("Host(`%s`)", hostname)
+			labels[fmt.Sprintf("traefik.http.routers.%s-http.entrypoints", router)] = "web"
+			labels[fmt.Sprintf("traefik.http.routers.%s-http.middlewares", router)] = mw
+			continue
+		}
 		routerName := fmt.Sprintf("paas-%s-%d", serviceID[:8], i)
 		// The HTTP router of a temporary (sslip.io) name that still waits for
 		// its certificate serves instead of redirecting (below), under a name
@@ -1432,7 +1460,6 @@ func buildTraefikLabels(serviceID string, domains []string, port int, ac service
 		labels[fmt.Sprintf("traefik.http.routers.%s.entrypoints", routerName)] = "websecure"
 		labels[fmt.Sprintf("traefik.http.routers.%s.tls.certresolver", routerName)] = resolver
 		labels[fmt.Sprintf("traefik.http.routers.%s.middlewares", routerName)] = middlewareStr
-		labels[fmt.Sprintf("traefik.http.services.%s.loadbalancer.server.port", svcName)] = fmt.Sprintf("%d", port)
 		// HTTP router: it redirects to HTTPS. A temporary (sslip.io) name
 		// serves over HTTP instead until its certificate is out, since that
 		// can wait hours behind a limit Let's Encrypt shares among everyone

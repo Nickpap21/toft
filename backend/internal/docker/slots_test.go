@@ -254,6 +254,9 @@ func TestRunContainerBlueGreenReportsARoutingChange(t *testing.T) {
 		{"another password", []string{"web.example.com", "www.example.com"}, 3000, service.AccessControl{BasicAuthUser: "admin", BasicAuthPassword: "new"}, true, false},
 		{"basic auth removed", []string{"web.example.com", "www.example.com"}, 3000, service.AccessControl{}, true, false},
 		{"one domain changed and another port", []string{"web.example.com", "new.example.com"}, 8080, ac, true, false},
+		// Its redirect has routers of other names: nothing the slots define differently.
+		{"a domain becomes a redirect", []string{"web.example.com", "www.example.com"}, 3000, service.AccessControl{BasicAuthUser: "admin", BasicAuthPassword: "s3cret",
+			Redirects: map[string]service.Redirect{"www.example.com": {Target: "web.example.com", Permanent: true}}}, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,6 +267,46 @@ func TestRunContainerBlueGreenReportsARoutingChange(t *testing.T) {
 				tc.domains, nil, tc.port, "", "", nil, "", "", tc.ac, rollout.Security{}, nil))
 			assert.Equal(t, tc.changed, sw.RoutingChanged)
 			assert.Equal(t, tc.shared, sw.RoutesShared)
+		})
+	}
+}
+
+// A redirect both slots define alike reaches neither: when the name that
+// serves changed its router, no route is left to both, and the previous
+// slot goes as soon as the new one is ready.
+func TestARedirectIsNoSharedRoute(t *testing.T) {
+	ac := service.AccessControl{Redirects: map[string]service.Redirect{"www.example.com": {Target: "web.example.com", Permanent: true}}}
+	f := fakedocker.New(t)
+	f.Add(slotBlue, container.StateRunning, routeLabels(slotSvcID, []string{"www.example.com", "gone.example.com", "web.example.com"}, 3000, ac))
+	sw := &rollout.SlotSwitch{}
+	require.NoError(t, runContainerBlueGreen(sw, f.Client(), rollout.NetConfig{}, netplan.LegacyPlan(slotSvcID, "web", "", ""), slotSvcID, "web", "", "app:2",
+		[]string{"www.example.com", "web.example.com"}, nil, 3000, "", "", nil, "", "", ac, rollout.Security{}, nil))
+	assert.True(t, sw.RoutingChanged)
+	assert.False(t, sw.RoutesShared)
+}
+
+// A redirect that changes (its target, or permanent to temporary) has
+// routers of another name, so the two slots never define one router
+// differently, which would take the name down until the previous slot is
+// gone. The same holds when it takes another name's place in the list.
+func TestAChangedRedirectIsNoRoutingChange(t *testing.T) {
+	to := func(target string, permanent bool) service.AccessControl {
+		return service.AccessControl{Redirects: map[string]service.Redirect{"www.example.com": {Target: target, Permanent: permanent}}}
+	}
+	names := []string{"web.example.com", "www.example.com", "shop.example.com"}
+	for name, next := range map[string]service.AccessControl{
+		"temporary":      to("web.example.com", false),
+		"another target": to("shop.example.com", true),
+		"another name": {Redirects: map[string]service.Redirect{
+			"www.example.com": {Target: "web.example.com", Permanent: true}, "shop.example.com": {Target: "web.example.com", Permanent: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fakedocker.New(t)
+			f.Add(slotBlue, container.StateRunning, routeLabels(slotSvcID, names, 3000, to("web.example.com", true)))
+			sw := &rollout.SlotSwitch{}
+			require.NoError(t, runContainerBlueGreen(sw, f.Client(), rollout.NetConfig{}, netplan.LegacyPlan(slotSvcID, "web", "", ""), slotSvcID, "web", "", "app:2",
+				names, nil, 3000, "", "", nil, "", "", next, rollout.Security{}, nil))
+			assert.False(t, sw.RoutingChanged)
 		})
 	}
 }

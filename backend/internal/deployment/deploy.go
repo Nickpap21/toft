@@ -161,9 +161,9 @@ func (s *Service) Deploy(ctx context.Context, who serviceManager.DeployCaller, s
 		return nil, err
 	}
 
-	hostnames, certified := s.hostnamesForService(ctx, serviceID)
+	hostnames, certified, redirects := s.hostnamesForService(ctx, serviceID)
 	access := svc.ToAccessControl()
-	access.Certified = certified
+	access.Certified, access.Redirects = certified, redirects
 
 	envVars, err := s.envVarProvider.ListAllForDeployment(ctx, serviceID)
 	if err != nil {
@@ -416,11 +416,11 @@ func (s *Service) previewCopy(ctx context.Context, serviceID string) error {
 
 // hostnamesForService returns the service's hostnames, and those a
 // certificate has answered for (service.AccessControl.Certified).
-func (s *Service) hostnamesForService(ctx context.Context, serviceID string) ([]string, []string) {
+func (s *Service) hostnamesForService(ctx context.Context, serviceID string) ([]string, []string, map[string]serviceManager.Redirect) {
 	domains, err := s.domainSvc.List(ctx, serviceID)
 	if err != nil {
 		s.log.Warn("could not fetch domains for deployment", zap.Error(err), zap.String("service_id", serviceID))
-		return []string{}, nil
+		return []string{}, nil, nil
 	}
 	hostnames := make([]string, len(domains))
 	var certified []string
@@ -430,7 +430,17 @@ func (s *Service) hostnamesForService(ctx context.Context, serviceID string) ([]
 			certified = append(certified, d.Hostname)
 		}
 	}
-	return hostnames, certified
+	byID := make(map[string]string, len(domains))
+	for _, d := range domains {
+		byID[d.ID] = d.Hostname
+	}
+	redirects := map[string]serviceManager.Redirect{}
+	for _, d := range domains {
+		if d.RedirectTo != nil && byID[*d.RedirectTo] != "" {
+			redirects[d.Hostname] = serviceManager.Redirect{Target: byID[*d.RedirectTo], Permanent: d.RedirectPermanent}
+		}
+	}
+	return hostnames, certified, redirects
 }
 
 // triggeredBy is a deployment's "triggered by": how ("Manual", "API" for an
