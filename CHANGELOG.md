@@ -6,7 +6,7 @@ Releases, with the install script and the signed agent binaries, are on
 [GitHub](https://github.com/Nickpap21/toft/releases). A version marked "not
 published" was tagged, but its release run failed before publishing anything.
 
-## 1.3.0 (2026-12-08)
+## 1.3.0 (2026-12-09)
 
 A domain can redirect to another domain of the same service (`www` to the
 bare name, or the other way round). Toft reports every Compose key and
