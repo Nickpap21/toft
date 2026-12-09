@@ -464,6 +464,7 @@ get(`${Sv}/deployments/{deploymentID}`, { data: deployment });
 get(`${Sv}/deployments/{deploymentID}/logs`, { data: [{ id: 1, deployment_id: DEPLOY, level: "info", message: "Building image storefront-web:1f3a9c1", created_at: ago(30.15) }, { id: 2, deployment_id: DEPLOY, level: "info", message: "Health check passed", created_at: ago(30) }] });
 get(`${Sv}/domains`, { data: serviceDomains });
 get(`${Sv}/domains/check`, { data: domainCheck });
+get(`${Sv}/domains/temporary`, { data: { hostname: "shop-production-acme.203-0-113-10.sslip.io", reason: "", protection: "", caller_address: "198.51.100.7" } });
 get(`${Sv}/env-vars`, { data: [{ id: id(1302), service_id: SERVICE, key: "DATABASE_URL", value: "postgres://postgres:5432/shop", is_secret: false, masked: false, created_at: ago(90), updated_at: ago(40), updated_by: "alex@acme.test" }], version: "4" });
 get(`${Sv}/secrets`, { data: [{ id: id(1312), service_id: SERVICE, key: "STRIPE_KEY", created_at: ago(90), updated_at: ago(40), updated_by: "alex@acme.test" }] });
 get(`${Sv}/config-files`, empty);
