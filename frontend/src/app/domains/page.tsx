@@ -159,7 +159,7 @@ function Domains() {
             <section aria-labelledby="empty-h" className={cn(card, "flex max-w-[640px] flex-col items-start gap-3 p-8 max-sm:p-5")}>
               <h2 id="empty-h" className="text-[17px] font-semibold text-fg">No domains yet</h2>
               <p className="text-sm leading-[21px] text-fg/75">
-                A web app gets a temporary address under sslip.io when it’s created: {TEMPORARY_NOTE.charAt(0).toLowerCase()}
+                A web app gets a temporary address under sslip.io when it’s created, or from its Settings’ Domains: {TEMPORARY_NOTE.charAt(0).toLowerCase()}
                 {TEMPORARY_NOTE.slice(1)} Add your own: point its DNS record at the service’s server, and from the service’s next deploy that server routes it
                 and gets a certificate from Let’s Encrypt.
               </p>

@@ -143,3 +143,29 @@ func TestAdminResetAppLoginsOnly(t *testing.T) {
 		t.Errorf("umami's psql variable is quoted as %q", got)
 	}
 }
+
+// Every template says whether its port speaks HTTP and whether the app has
+// a login of its own (a temporary address is refused, or needs basic auth
+// or an allowlist): a new template fails here until someone decides.
+func TestEveryTemplateDecidesItsTemporaryAddress(t *testing.T) {
+	notHTTP := []string{"postgres", "mysql", "redis", "mongodb", "rabbitmq"}
+	http := []string{"mailhog", "pgadmin", "phpmyadmin", "mailpit", "minio", "typesense", "redisinsight", "adminer", "nginx",
+		"loki", "prometheus", "grafana", "uptime-kuma", "plausible", "n8n", "ghost", "umami"}
+	noLogin := []string{"mailhog", "mailpit", "redisinsight", "loki", "prometheus"}
+	mailhog, _ := catalog.Get("mailhog") // retired: its services still run
+	all := slices.Concat(catalog.All(), []catalog.Template{mailhog})
+	if len(all) != len(notHTTP)+len(http) {
+		t.Fatalf("%d templates, %d in the lists above: one is missing from them", len(all), len(notHTTP)+len(http))
+	}
+	for _, tmpl := range all {
+		if slices.Contains(http, tmpl.Slug) == slices.Contains(notHTTP, tmpl.Slug) {
+			t.Errorf("%s: under exactly one of http and notHTTP", tmpl.Slug)
+		}
+		if tmpl.HTTP != slices.Contains(http, tmpl.Slug) {
+			t.Errorf("%s: HTTP is %v", tmpl.Slug, tmpl.HTTP)
+		}
+		if tmpl.NoLogin != slices.Contains(noLogin, tmpl.Slug) {
+			t.Errorf("%s: NoLogin is %v", tmpl.Slug, tmpl.NoLogin)
+		}
+	}
+}

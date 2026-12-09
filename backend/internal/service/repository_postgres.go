@@ -1264,6 +1264,32 @@ func (r *PostgresRepository) RenameTemporaryAddresses(ctx context.Context, servi
 	return n, nil
 }
 
+func (r *PostgresRepository) HasTemporaryAddress(ctx context.Context, serviceID string) (bool, error) {
+	id, err := uuid.Parse(serviceID)
+	if err != nil {
+		return false, fmt.Errorf("invalid service id %q: %w", serviceID, err)
+	}
+	rows, err := r.queries.ListServiceRedirects(ctx, pgtype.UUID{Bytes: id, Valid: true})
+	if err != nil {
+		return false, fmt.Errorf("ListServiceRedirects: %w", err)
+	}
+	for _, row := range rows {
+		if domain.IsTemporary(row.Hostname) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *PostgresRepository) SetAccessControl(ctx context.Context, id, user, password string, allowlist []string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("invalid service id %q: %w", id, err)
+	}
+	return r.setAccessControl(ctx, sqlcdb.New(dbtx.On(ctx, r.db)), pgtype.UUID{Bytes: parsed, Valid: true},
+		CreateInput{BasicAuthUser: user, BasicAuthPassword: password, IPAllowlist: allowlist})
+}
+
 // AssignLoopbackPort gives serviceID, when it is the catalog Loki, its
 // 127.0.0.1 port (D-148): the one it has, else the lowest free one on the
 // instance; 0 for any other service. ErrNoLoopbackPort when 39100-39199 are

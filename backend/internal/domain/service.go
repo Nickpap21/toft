@@ -2,9 +2,12 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 
+	"github.com/Nickpap21/toft/backend/pkg/netcheck"
 	"go.uber.org/zap"
 )
 
@@ -21,11 +24,25 @@ type ServiceRouting interface {
 	// redirects to ("" when it serves the app); running is false when none
 	// runs.
 	RoutedHosts(ctx context.Context, serviceID string) (hosts map[string]string, running bool, err error)
+	// TemporaryAddress is the service as a temporary address needs it:
+	// ErrNoHTTPPort or ErrNoPublicAddress when it can't have one.
+	TemporaryAddress(ctx context.Context, serviceID string) (TemporaryTarget, error)
+	// SetGeneratedLogin puts basic auth in front of the service, with a
+	// password it makes; SetAllowlist allows it only address. Each joins
+	// the context's transaction.
+	SetGeneratedLogin(ctx context.Context, serviceID string) (Login, error)
+	SetAllowlist(ctx context.Context, serviceID, address string) error
+}
+
+// Transactor runs a use case's writes in one transaction (dbtx.Runner).
+type Transactor interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 type Service struct {
 	repo     Repository
 	services ServiceRouting
+	tx       Transactor // AddTemporary's; nil refuses it
 	log      *zap.Logger
 	// certificateErr is CertificateError; tests replace it.
 	certificateErr func(ctx context.Context, hostname string) error
@@ -39,6 +56,10 @@ type Service struct {
 func NewService(repo Repository, services ServiceRouting, log *zap.Logger) *Service {
 	return &Service{repo: repo, services: services, log: log, certificateErr: CertificateError}
 }
+
+// WithTransactor lets AddTemporary set a service's protection and add its
+// address in one transaction.
+func (s *Service) WithTransactor(t Transactor) { s.tx = t }
 
 // WithRedeployer redeploys a service when a temporary name of its first
 // has a certificate (D-150).
@@ -60,9 +81,119 @@ func (s *Service) Create(ctx context.Context, serviceID, createdBy string, input
 	if port == 0 {
 		return nil, ErrNoPort
 	}
+	if input.RedirectTo == nil {
+		return s.repo.Create(ctx, serviceID, createdBy, input, nil)
+	}
 	return s.repo.Create(ctx, serviceID, createdBy, input, func(domains []Domain) error {
 		return checkRedirect(Domain{Hostname: input.Hostname}, *input.RedirectTo, domains)
 	})
+}
+
+// Temporary is what AddTemporary would do for the service now, for a
+// caller Toft sees at callerAddress.
+func (s *Service) Temporary(ctx context.Context, serviceID, callerAddress string) (TemporaryInfo, error) {
+	info := TemporaryInfo{CallerAddress: publicIPv4(callerAddress)}
+	domains, err := s.repo.ListByService(ctx, serviceID)
+	if err != nil {
+		return info, fmt.Errorf("list the service's domains: %w", err)
+	}
+	for _, d := range domains {
+		if IsTemporary(d.Hostname) {
+			info.Hostname, info.Reason = d.Hostname, "temporary_exists"
+			return info, nil
+		}
+	}
+	target, err := s.services.TemporaryAddress(ctx, serviceID)
+	switch {
+	case errors.Is(err, ErrNoHTTPPort):
+		info.Reason = "no_http_port"
+	case errors.Is(err, ErrNoPublicAddress):
+		info.Reason = "no_public_address"
+	case err != nil:
+		return info, fmt.Errorf("name the temporary address: %w", err)
+	default:
+		info.Hostname, info.Protection = target.Hostname, target.Protection
+	}
+	return info, nil
+}
+
+// AddTemporary gives a service its temporary (sslip.io) address, at most
+// one (ErrTemporaryExists): for a service with an HTTP port on a server
+// with a public IPv4 (ErrNoHTTPPort, ErrNoPublicAddress). protection puts
+// a generated login in front of the service (ProtectionLogin, returned
+// this once) or allows it only callerAddress (ProtectionCallerAddress):
+// the caller's address as the server saw it, never one the request named,
+// and a public IPv4 one (ErrNoCallerAddress), as the name is. A service
+// with no login of its own needs one of them, or basic auth or an
+// allowlist already (ErrProtectionRequired); one that has either takes no
+// protection (ErrProtectionExists). The protection and the address are
+// saved together or not at all.
+func (s *Service) AddTemporary(ctx context.Context, serviceID, createdBy, protection, callerAddress string) (*Created, error) {
+	if s.tx == nil {
+		return nil, errors.New("add a temporary address: no transactor")
+	}
+	callerAddress = publicIPv4(callerAddress)
+	var created *Created
+	// A name another service took between naming and adding is named again, once.
+	for attempt := 0; ; attempt++ {
+		target, err := s.services.TemporaryAddress(ctx, serviceID)
+		if err != nil {
+			return nil, fmt.Errorf("name the temporary address: %w", err)
+		}
+		switch {
+		case protection != "" && target.Protected:
+			return nil, ErrProtectionExists
+		case protection == "" && target.Protection == ProtectionRequired:
+			return nil, ErrProtectionRequired
+		case protection == ProtectionCallerAddress && callerAddress == "":
+			return nil, ErrNoCallerAddress
+		}
+		err = s.tx.InTx(ctx, func(ctx context.Context) error {
+			created = &Created{}
+			switch protection {
+			case ProtectionLogin:
+				login, err := s.services.SetGeneratedLogin(ctx, serviceID)
+				if err != nil {
+					return fmt.Errorf("set the login: %w", err)
+				}
+				created.Login = &login
+			case ProtectionCallerAddress:
+				if err := s.services.SetAllowlist(ctx, serviceID, callerAddress); err != nil {
+					return fmt.Errorf("set the allowlist: %w", err)
+				}
+			}
+			d, err := s.repo.Create(ctx, serviceID, createdBy, CreateInput{Hostname: target.Hostname, TLSEnabled: true}, func(domains []Domain) error {
+				for _, d := range domains {
+					if IsTemporary(d.Hostname) {
+						return ErrTemporaryExists
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			created.Domain = *d
+			return nil
+		})
+		if err == nil {
+			return created, nil
+		}
+		if !errors.Is(err, ErrHostnameTaken) || attempt > 0 {
+			return nil, err
+		}
+	}
+}
+
+// publicIPv4 is address when it is a public IPv4 address, else "": a
+// temporary name points at an IPv4 address, so that is how its visitors
+// reach its server.
+func publicIPv4(address string) string {
+	a, err := netip.ParseAddr(address)
+	if err != nil || !a.Unmap().Is4() || !netcheck.IsPublic(a) {
+		return ""
+	}
+	return a.Unmap().String()
 }
 
 // SetRedirect sends the visitors of the service's domain id to another of

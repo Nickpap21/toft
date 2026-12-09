@@ -51,6 +51,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 		serviceDomains.POST("", h.handleCreate)
 		serviceDomains.GET("", h.handleList)
 		serviceDomains.GET("/check", h.handleCheck)
+		serviceDomains.GET("/temporary", h.handleTemporary)
 		serviceDomains.PATCH("/:id", h.handleRedirect)
 		serviceDomains.DELETE("/:id", h.handleDelete)
 	}
@@ -87,6 +88,70 @@ func (h *Handler) handleCheck(c *gin.Context) {
 	respond.JSON(c, http.StatusOK, check)
 }
 
+// handleTemporary says what adding a temporary address to the service
+// would do now (Service.Temporary). Every member may, viewers included.
+func (h *Handler) handleTemporary(c *gin.Context) {
+	serviceID := c.Param("serviceID")
+	if owned, err := h.serviceManager.CheckOwnership(c.Request.Context(), serviceID, middleware.OrgIDFrom(c)); err != nil || !owned {
+		respond.Error(c, http.StatusNotFound, "service not found")
+		return
+	}
+	info, err := h.svc.Temporary(c.Request.Context(), serviceID, c.ClientIP())
+	if err != nil {
+		h.log.Error("failed to name a temporary address", zap.Error(err), zap.String("service_id", serviceID))
+		respond.Error(c, http.StatusInternalServerError, "failed to name the temporary address")
+		return
+	}
+	respond.JSON(c, http.StatusOK, info)
+}
+
+// temporaryRefusals are AddTemporary's answers, each a stable code.
+var temporaryRefusals = []struct {
+	err  error
+	code string
+}{
+	{ErrNoHTTPPort, "no_http_port"},
+	{ErrNoPublicAddress, "no_public_address"},
+	{ErrTemporaryExists, "temporary_exists"},
+	{ErrProtectionRequired, "protection_required"},
+	{ErrProtectionExists, "protection_exists"},
+	{ErrNoCallerAddress, "no_caller_address"},
+	{ErrHostnameTaken, "hostname_taken"},
+}
+
+// createTemporary adds the service's temporary address (AddTemporary). The
+// caller's address is the one the server saw (Gin's ClientIP, behind the
+// trusted proxies only): nothing in the body or in a header the client
+// wrote names it.
+func (h *Handler) createTemporary(c *gin.Context, serviceID string, input CreateInput) {
+	if input.Hostname != "" || input.RedirectTo != nil {
+		respond.ErrorData(c, http.StatusBadRequest, ErrTemporaryTakesNoHostname.Error(), gin.H{"code": "temporary_takes_no_hostname"})
+		return
+	}
+	created, err := h.svc.AddTemporary(c.Request.Context(), serviceID, middleware.UserIDFrom(c), input.Protection, c.ClientIP())
+	for _, r := range temporaryRefusals {
+		if errors.Is(err, r.err) {
+			respond.ErrorData(c, http.StatusConflict, r.err.Error(), gin.H{"code": r.code})
+			return
+		}
+	}
+	if err != nil {
+		h.log.Error("failed to add a temporary address", zap.Error(err), zap.String("service_id", serviceID))
+		respond.Error(c, http.StatusInternalServerError, "Failed to create domain")
+		return
+	}
+	if h.audit != nil {
+		// The protection changed the service's access control: named as a
+		// config save names it, never the password.
+		if fields := map[string][]string{ProtectionLogin: {"basic_auth_user", "basic_auth_password"}, ProtectionCallerAddress: {"ip_allowlist"}}[input.Protection]; fields != nil {
+			h.audit.WriteAuditLogDetail(c.Request.Context(), middleware.OrgIDFrom(c), middleware.UserIDFrom(c), "service.settings_changed",
+				"service:"+serviceID, map[string]any{"fields": fields})
+		}
+	}
+	h.record(c, "service.domain_added", serviceID, created.Hostname)
+	respond.JSON(c, http.StatusCreated, created)
+}
+
 func (h *Handler) handleCreate(c *gin.Context) {
 	if middleware.MemberRoleFrom(c) == "viewer" {
 		respond.Error(c, http.StatusForbidden, "forbidden")
@@ -106,6 +171,14 @@ func (h *Handler) handleCreate(c *gin.Context) {
 		respond.Error(c, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	if input.Temporary {
+		h.createTemporary(c, serviceID, input)
+		return
+	}
+	if input.Protection != "" {
+		respond.ErrorData(c, http.StatusBadRequest, ErrProtectionNeedsTemporary.Error(), gin.H{"code": "protection_needs_temporary"})
+		return
+	}
 
 	domain, err := h.svc.Create(c.Request.Context(), serviceID, middleware.UserIDFrom(c), input)
 	if errors.Is(err, ErrInvalidHostname) {
@@ -117,7 +190,7 @@ func (h *Handler) handleCreate(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, ErrNoPort) {
-		respond.Error(c, http.StatusConflict, err.Error())
+		respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "no_port"})
 		return
 	}
 	if refuseRedirect(c, err) {

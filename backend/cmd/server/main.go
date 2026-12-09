@@ -819,6 +819,7 @@ func main() {
 	projectSvc.WithEnvCreator(&projectEnvCreator{envSvc: environmentSvc})
 	serviceSvc := service.NewServiceManager(serviceRepo, logger.Named("service"))
 	domainSvc := domain.NewService(domainRepo, serviceSvc, logger.Named("domain"))
+	domainSvc.WithTransactor(dbtx.NewRunner(pool))
 	domainChecker := domain.NewChecker(domainRepo, serviceSvc, domainServers{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP},
 		domain.NetProber{}, logger.Named("domain.check"))
 	envvarSvc := envvar.NewService(envvarRepo, logger.Named("envvar"))
@@ -1060,7 +1061,7 @@ func main() {
 		previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, orgSvc, lookupIPv4,
 		appNetworks == config.AppNetworksIsolated, logger.Named("preview"))
 	environmentSvc.WithPreviews(previewRemovals{previewSvc})
-	serviceSvc.WithAddresser(serviceAddresses{hosts: previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, envs: environmentSvc, projects: projectSvc, previews: previewSvc, domains: domainSvc})
+	serviceSvc.WithAddresser(serviceAddresses{hosts: previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, envs: environmentSvc, projects: projectSvc, orgs: orgSvc, previews: previewSvc, domains: domainSvc})
 	codeSvc.WithPreviews(previewRemovals{previewSvc})
 	deploymentSvc.WithPreviews(previewEvictor{previewSvc}, panelLedger{local: localOrchestrator, services: serviceRepo}, serviceSvc)
 	inboxSvc.WithPreviews(previewApprovals{previewSvc})

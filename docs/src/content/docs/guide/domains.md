@@ -65,7 +65,7 @@ with the ones that need attention first.
 When you create a web app from **New service**, the summary offers **Give it
 an address now**, on by default, so the first deploy ends with a link that
 works. Databases, caches, admin tools (pgAdmin, Adminer, phpMyAdmin,
-RedisInsight, Mailpit, MailHog) and workers get none. An API or CLI create gives an
+RedisInsight, Mailpit, MailHog, Grafana) and workers get none. An API or CLI create gives an
 address only when it asks (`"address": true`).
 
 The address is a **temporary** name under `sslip.io`, which answers with the
@@ -84,6 +84,38 @@ allow the plain-HTTP answer (its routes pause for a few seconds; the server's
 page shows it as a provisioning run). When you add a domain of your own, it comes first: in lists and
 in the app's `TOFT_URL`. Moving the service to another server moves its
 temporary name to that server's address in the same deploy.
+
+## A temporary address later
+
+Any service whose port speaks HTTP can get one afterwards, admin tools
+included: **Settings → Domains → Add a temporary address**. A service has at
+most one, with the same name as above, and you remove it like any domain.
+Over the API it is the domain create with `"temporary": true` and no
+hostname.
+
+- **A database, a cache or a broker** gets none (`no_http_port`): a web
+  address would have nothing to open. The card says so in place of the
+  button.
+- **A service with no login of its own** (Loki, Prometheus, Mailpit, MailHog,
+  RedisInsight) needs basic auth or an IP allowlist in front of it first,
+  or with the address (`protection_required` otherwise). While it has the
+  address, a save that takes both off is refused: remove the address first.
+- **An admin tool** (pgAdmin, Adminer, phpMyAdmin, Grafana) is offered the
+  same protection, and can go without: its own sign-in page is then public.
+
+The dialog can add the protection with the address:
+
+- **Add with a login** (`"protection": "login"`) puts basic auth in front of
+  the service, user `toft`, with a password Toft makes and shows once. The
+  address then answers over HTTPS only, once its certificate is issued.
+- **Only from my address** (`"protection": "caller_address"`) sets an IP
+  allowlist with the one address Toft sees you at. The name answers over
+  HTTP at once, and stops working when your address changes. Toft takes the
+  address from the connection through its own proxy, never from a header
+  the browser sends, and offers this only when it is a public IPv4 address.
+
+Either is ordinary access control afterwards: change it under **Settings →
+Access control**.
 
 ## DNS records
 

@@ -252,6 +252,9 @@ func (f fakeAddresser) ServerAddress(context.Context, string) (string, error) { 
 func (f fakeAddresser) AddressIn(context.Context, string, string, string, string) (string, error) {
 	return f.host, f.err
 }
+func (f fakeAddresser) AddressOf(context.Context, string, string, string, string, string) (string, error) {
+	return f.host, f.err
+}
 
 func TestAddressFor(t *testing.T) {
 	ctx := context.Background()

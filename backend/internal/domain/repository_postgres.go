@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Nickpap21/toft/backend/db/sqlcdb"
+	"github.com/Nickpap21/toft/backend/internal/dbtx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -60,8 +61,8 @@ func (r *PostgresRepository) Create(ctx context.Context, serviceID, createdBy st
 		d := mapDBDomainToDomain(row)
 		return &d, nil
 	}
-	if input.RedirectTo == nil {
-		return save(r.queries)
+	if check == nil {
+		return save(sqlcdb.New(dbtx.On(ctx, r.db)))
 	}
 	return r.locked(ctx, service, check, save)
 }
@@ -103,7 +104,7 @@ func (r *PostgresRepository) SetRedirect(ctx context.Context, serviceID, id stri
 // two changes to one service's redirects run one after the other, each
 // seeing the other's domains, the ones just added included.
 func (r *PostgresRepository) locked(ctx context.Context, service pgtype.UUID, check func([]Domain) error, write func(*sqlcdb.Queries) (*Domain, error)) (*Domain, error) {
-	tx, err := r.db.Begin(ctx)
+	tx, err := dbtx.On(ctx, r.db).Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}

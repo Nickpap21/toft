@@ -12,6 +12,7 @@ var (
 		"postgres": KindDatabase, "mysql": KindDatabase, "mongodb": KindDatabase,
 		"redis":   KindCache,
 		"pgadmin": KindTool, "phpmyadmin": KindTool, "mailhog": KindTool, "mailpit": KindTool, "adminer": KindTool, "redisinsight": KindTool,
+		"grafana": KindTool,
 	}
 	imageKinds = map[string]Kind{
 		"postgres": KindDatabase, "postgresql": KindDatabase, "mysql": KindDatabase, "mariadb": KindDatabase, "mongo": KindDatabase,
@@ -20,7 +21,7 @@ var (
 	// toolImages are admin tools by their image's name (D-150), as their
 	// catalog slug, which only a service being created is judged by
 	// (NewKindOf).
-	toolImages = map[string]string{"pgadmin4": "pgadmin", "phpmyadmin": "phpmyadmin", "mailhog": "mailhog", "mailpit": "mailpit", "adminer": "adminer", "redisinsight": "redisinsight"}
+	toolImages = map[string]string{"pgadmin4": "pgadmin", "phpmyadmin": "phpmyadmin", "mailhog": "mailhog", "mailpit": "mailpit", "adminer": "adminer", "redisinsight": "redisinsight", "grafana": "grafana", "grafana-oss": "grafana", "grafana-enterprise": "grafana"}
 	defaultMB  = map[Kind]int64{KindDatabase: 1024, KindCache: 256, KindApp: 512}
 	// toolMB are each admin tool's default: about twice what it used idle
 	// after one page load, rounded up to 64 MiB (measured 2026-11-03 with a
@@ -28,8 +29,9 @@ var (
 	// MiB; pgAdmin's 512 is the founders', it idles near its old 256;
 	// Mailpit 7.3 MiB on 2026-11-05).
 	// MailHog's image runs on amd64 only and isn't measured yet: it keeps
-	// the old tool default.
-	toolMB = map[string]int64{"pgadmin": 512, "adminer": 64, "phpmyadmin": 128, "redisinsight": 256, "mailhog": 256, "mailpit": 64}
+	// the old tool default. Grafana (a tool since 2026-12-09) isn't
+	// measured either: it keeps the 512 it had as an app.
+	toolMB = map[string]int64{"pgadmin": 512, "adminer": 64, "phpmyadmin": 128, "redisinsight": 256, "mailhog": 256, "mailpit": 64, "grafana": 512}
 )
 
 // KindOf is a service's kind: its catalog template's when it has one,
@@ -53,6 +55,13 @@ func NewKindOf(addonSlug, image string) Kind {
 		return k
 	}
 	return KindTool
+}
+
+// SameImage reports whether two references name one image, whatever their
+// registry, path, tag or digest.
+func SameImage(a, b string) bool {
+	name := imageName(a)
+	return name != "" && name == imageName(b)
 }
 
 func imageName(image string) string {

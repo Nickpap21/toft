@@ -97,13 +97,70 @@ var (
 	ErrNoPort = errors.New("this service has no port, so it can't take a domain: set its port in Settings first")
 	// ErrHostnameTaken: a hostname belongs to one service on the instance.
 	ErrHostnameTaken = errors.New("this hostname already belongs to a service: each hostname can belong to only one service on the instance")
+
+	// A temporary address refused (AddTemporary).
+	ErrNoHTTPPort               = errors.New("this service has no HTTP port, so a web address would have nothing to open")
+	ErrNoPublicAddress          = errors.New("this service's server has no public IPv4 address for an sslip.io name to point at: a domain of your own still works")
+	ErrTemporaryExists          = errors.New("this service already has a temporary address: remove it to get a new one")
+	ErrProtectionRequired       = errors.New("this service has no login of its own: add the address with protection login or caller_address, or set basic auth or an IP allowlist under Access control first")
+	ErrProtectionExists         = errors.New("this service already has basic auth or an IP allowlist under Access control: add the address without protection")
+	ErrNoCallerAddress          = errors.New("Toft doesn't see you at a public IPv4 address, so it can't allow only yours: add the address with a login instead")
+	ErrTemporaryTakesNoHostname = errors.New("a temporary address takes no hostname or redirect: Toft names it")
+	ErrProtectionNeedsTemporary = errors.New("protection goes with temporary: true")
 )
+
+// What stands in front of a service with a temporary address: a request's
+// protection, and what TemporaryTarget.Protection asks for.
+const (
+	ProtectionLogin         = "login"
+	ProtectionCallerAddress = "caller_address"
+	ProtectionRequired      = "required"
+	ProtectionOffered       = "offered"
+)
+
+// TemporaryTarget is a service as its temporary address needs it: the name
+// it would get, whether basic auth or an IP allowlist is in front of it
+// (Protected), and when not, whether one must be (ProtectionRequired: the
+// app has no login of its own) or is offered (an admin tool).
+type TemporaryTarget struct {
+	Hostname   string
+	Protected  bool
+	Protection string
+}
+
+// TemporaryInfo is what adding a temporary address to a service would do
+// now: Hostname, or Reason for none (no_http_port, no_public_address,
+// temporary_exists, with the name it has). CallerAddress is the caller's
+// address as Toft sees it, "" when it isn't a public IPv4 one.
+type TemporaryInfo struct {
+	Hostname      string `json:"hostname"`
+	Reason        string `json:"reason"`
+	Protection    string `json:"protection"`
+	CallerAddress string `json:"caller_address"`
+}
+
+// Login is a basic auth Toft generated, its password shown once.
+type Login struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// Created is a temporary address just added, with the login generated for
+// it (ProtectionLogin).
+type Created struct {
+	Domain
+	Login *Login `json:"login,omitempty"`
+}
 
 type CreateInput struct {
 	// Hostname is checked by ValidHostname (lowercased first): a DNS name,
 	// or a wildcard "*.example.com".
-	Hostname   string `json:"hostname" binding:"required,max=253"`
+	Hostname   string `json:"hostname" binding:"max=253"`
 	TLSEnabled bool   `json:"tls_enabled"`
+	// Temporary asks for the service's sslip.io name instead of Hostname
+	// (AddTemporary), with Protection in front of the service.
+	Temporary  bool   `json:"temporary"`
+	Protection string `json:"protection" binding:"omitempty,oneof=login caller_address"`
 	// RedirectTo makes it redirect to another of the service's domains
 	// (checkRedirect); RedirectPermanent nil is permanent.
 	RedirectTo        *string `json:"redirect_to"`

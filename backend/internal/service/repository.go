@@ -71,6 +71,12 @@ type Repository interface {
 	// RenameTemporaryAddresses moves the service's sslip.io names to address
 	// (a server's IPv4) and reports how many it renamed (D-150).
 	RenameTemporaryAddresses(ctx context.Context, serviceID, fromIP, toIP string) (int64, error)
+	// HasTemporaryAddress reports whether one of the service's domains is
+	// an sslip.io name.
+	HasTemporaryAddress(ctx context.Context, serviceID string) (bool, error)
+	// SetAccessControl replaces the service's basic auth (the password
+	// sealed) and IP allowlist, in the context's transaction.
+	SetAccessControl(ctx context.Context, id, user, password string, allowlist []string) error
 	Delete(ctx context.Context, id string) error
 	// CopyForPreview writes a preview's copy of a service (D-97) with
 	// memoryLimit, and what goes with it, in one transaction.

@@ -4501,9 +4501,31 @@ export interface paths {
         put?: never;
         /**
          * Add a domain to a service
-         * @description 409 when the service has no port, or with data.code hostname_taken when another service on the instance has the hostname. With redirect_to, refused with data.code redirect_target_invalid (400: not another domain of this service), redirect_wildcard (400), redirect_temporary (400: an sslip.io name), redirect_loop (400 for itself, 409 when the target redirects back), redirect_chain (409: the target redirects, or others redirect to this one). In the audit log as service.domain_added, with the hostname.
+         * @description 409 with data.code no_port when the service has no port, or hostname_taken when another service on the instance has the hostname. With temporary true (no hostname) the service gets its sslip.io name, as GET /services/{serviceID}/domains/temporary names it, and at most one: refused with 409 no_http_port (no port, a worker, or a port that doesn't speak HTTP: a database, a cache, RabbitMQ's 5672), temporary_exists, no_public_address (its server has no public IPv4), protection_required (the service has no login of its own, and neither basic auth nor an IP allowlist: send protection), protection_exists (protection sent for a service that has one of the two already), no_caller_address (protection caller_address, and Toft doesn't see the caller at a public IPv4 address), or 400 temporary_takes_no_hostname (temporary with hostname or redirect_to) and protection_needs_temporary. protection login puts basic auth in front of the service, user toft with a password Toft makes, returned once as login; protection caller_address sets its IP allowlist to the caller's address as Toft sees it, never one the request names. With redirect_to, refused with data.code redirect_target_invalid (400: not another domain of this service), redirect_wildcard (400), redirect_temporary (400: an sslip.io name), redirect_loop (400 for itself, 409 when the target redirects back), redirect_chain (409: the target redirects, or others redirect to this one). In the audit log as service.domain_added, with the hostname.
          */
         post: operations["postServicesServiceidDomains"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/services/{serviceID}/domains/temporary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The temporary address a service would get, or why it gets none
+         * @description What POST /services/{serviceID}/domains with temporary true would do now. Every member may ask.
+         */
+        get: operations["getServicesServiceidDomainsTemporary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6011,7 +6033,7 @@ export interface paths {
         get?: never;
         /**
          * Change a service's configuration; owners and developers
-         * @description Changes the fields the body sends and keeps the rest: a field left out, or sent as null, keeps its stored value; "" or [] clears it (v0.5.1). The write-only secrets keep theirs when empty. Takes effect on the next deploy. Refused with 422 deploy_policy_violation when the configuration that results breaks the policy, such as having no memory limit. A save that changes something is in the audit log as service.settings_changed, with the names of the fields it changed (fields); a credential is named, never recorded. 409 alias_taken when another service of the environment has the network alias.
+         * @description Changes the fields the body sends and keeps the rest: a field left out, or sent as null, keeps its stored value; "" or [] clears it (v0.5.1). The write-only secrets keep theirs when empty. Takes effect on the next deploy. Refused with 422 deploy_policy_violation when the configuration that results breaks the policy, such as having no memory limit. A save that changes something is in the audit log as service.settings_changed, with the names of the fields it changed (fields); a credential is named, never recorded. 409 alias_taken when another service of the environment has the network alias, and 409 protection_required when the save would take basic auth and the IP allowlist off a service that has no login of its own while it has a temporary address: remove the address first.
          */
         put: operations["putServicesServiceidConfig"];
         post?: never;
@@ -9996,8 +10018,16 @@ export interface components {
             environment_name: string;
             server_id: string;
         };
+        /** @description A hostname, or temporary true. */
         DomainCreateInput: {
-            hostname: string;
+            hostname?: string;
+            /** @description Give the service its temporary (sslip.io) address instead of a hostname. */
+            temporary?: boolean;
+            /**
+             * @description With temporary. login puts a generated basic auth in front of the service; caller_address allows only the caller's address, as Toft sees it.
+             * @enum {string}
+             */
+            protection?: "login" | "caller_address";
             /** @default true */
             tls_enabled: boolean;
             /** @description Redirect to this domain of the same service instead of serving the app. Adding a name with its www, the target is added first. */
@@ -10035,6 +10065,29 @@ export interface components {
             redirect_to: string | null;
             /** @description A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to. */
             redirect_permanent: boolean;
+        };
+        DomainCreated: components["schemas"]["Domain"] & {
+            /** @description The basic auth protection login put in front of the service. The password is returned this once. */
+            login?: {
+                user: string;
+                password: string;
+            };
+        };
+        TemporaryAddress: {
+            /** @description The name it would get, or the one it has (reason temporary_exists). Empty with the other reasons. */
+            hostname: string;
+            /**
+             * @description Why it gets none now.
+             * @enum {string}
+             */
+            reason: "" | "no_http_port" | "no_public_address" | "temporary_exists";
+            /**
+             * @description required for a service with no login of its own and neither basic auth nor an IP allowlist; offered for an admin tool with neither.
+             * @enum {string}
+             */
+            protection: "" | "required" | "offered";
+            /** @description The caller's address as Toft sees it, which protection caller_address would allow. Empty when it isn't a public IPv4 address. */
+            caller_address: string;
         };
         CheckServer: {
             name: string;
@@ -20037,7 +20090,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Domain"];
+                        data: components["schemas"]["DomainCreated"];
                     };
                 };
             };
@@ -20045,6 +20098,33 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServicesServiceidDomainsTemporary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TemporaryAddress"];
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

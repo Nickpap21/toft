@@ -3,9 +3,10 @@ package domain
 import "context"
 
 type Repository interface {
-	// Create adds a domain; createdBy is the user adding it ("" none). One
-	// that redirects is added only if check passes on the service's
-	// domains, under the service's redirect lock.
+	// Create adds a domain; createdBy is the user adding it ("" none). With
+	// check (a redirect, a temporary address) it is added only if check
+	// passes on the service's domains, under the service's redirect lock.
+	// It joins the context's transaction (dbtx).
 	Create(ctx context.Context, serviceID, createdBy string, input CreateInput, check func([]Domain) error) (*Domain, error)
 	// SetRedirect points the service's domain id at another (input), if
 	// check passes on the service's domains, under the same lock.

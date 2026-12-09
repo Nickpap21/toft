@@ -23,16 +23,18 @@ import { ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { isStoppable } from "@/lib/status";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TEMPORARY_NOTE, TemporaryChip, domainURL } from "@/components/ui/temporary-chip";
+import { TemporaryChip, domainURL } from "@/components/ui/temporary-chip";
 import { AddDomain, RedirectsTo } from "@/app/domains/add-domain";
 import { RedirectDialog, RefusedRemoval, ServeDialog, canTarget } from "./redirect-dialogs";
+import { AddTemporaryAddress, NoTemporaryAddress, TemporaryLine, behindLogin, useTemporaryAddress } from "./temporary-address";
 
 // Settings → Domains (board: private/design/canvas/ReworkServiceSettings.dc.html,
 // D-155): the card's body below its header. Every domain with its DNS and
 // certificate, looked up when the page opens (GET …/domains/check), the port
 // and routing fields (children), and where to point DNS. Redirects (board:
 // DomainRedirects.dc.html): a name sends its visitors to another of the
-// service's, from its row's menu.
+// service's, from its row's menu. A temporary address for a service that
+// exists (board: TemporaryAddress.dc.html): temporary-address.tsx.
 
 const mono = "font-mono text-xs";
 const help = "text-xs leading-[17px] text-muted";
@@ -52,11 +54,14 @@ interface DomainsProps {
   /** The add dialog, opened by the card's Add domain. */
   adding: boolean;
   onAdding: (open: boolean) => void;
+  /** The temporary address's dialog, opened by the card's button. */
+  addingTemporary?: boolean;
+  onAddingTemporary?: (open: boolean) => void;
   /** The port and routing fields, in the card's body. */
   children: ReactNode;
 }
 
-export function Domains({ service, serviceId, server, canDeploy, deployLabel, deployBusy, onDeploy, deployConfirms, adding, onAdding, children }: DomainsProps) {
+export function Domains({ service, serviceId, server, canDeploy, deployLabel, deployBusy, onDeploy, deployConfirms, adding, onAdding, addingTemporary, onAddingTemporary, children }: DomainsProps) {
   const queryClient = useQueryClient();
   const isCompose = service.source_type === "docker-compose";
   const name = service.name;
@@ -82,6 +87,7 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
     refetchOnWindowFocus: false,
     retry: false,
   });
+  const { data: temporary, isError: temporaryFailed } = useTemporaryAddress(serviceId, canDeploy && service.port > 0);
   const facts = new Map((check?.domains ?? []).map((d) => [d.id, d]));
   const address = check?.server.address ?? "";
   const running = isStoppable(service.runtime_status);
@@ -89,6 +95,7 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["domains", serviceId] });
     queryClient.invalidateQueries({ queryKey: ["domain-check", serviceId] });
+    queryClient.invalidateQueries({ queryKey: ["temporary-address", serviceId] });
   };
   const remove = useMutation({
     mutationFn: (d: Domain) => domainService.delete(serviceId, d.id),
@@ -139,6 +146,9 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
 
   return (
     <>
+      {canDeploy && service.port > 0 && (temporary || temporaryFailed) && (
+        <NoTemporaryAddress service={service} serverName={serverName} reason={temporary?.reason ?? "unknown"} />
+      )}
       {running && changes > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-subtle bg-status-pending-soft/40 px-4 py-3">
           <Clock className="h-4 w-4 flex-none text-status-pending-fg" aria-hidden="true" />
@@ -235,6 +245,7 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                           <RedirectsTo to={hostOf(d.redirect_to)} kind={d.redirect_permanent ? "permanent" : "temporary"} />
                         </span>
                       )}
+                      {d.temporary && <TemporaryLine service={service} />}
                       <span className="mt-0.5 block text-xs text-muted">
                         Added{d.created_by ? ` by ${d.created_by}` : ""} on {d.created_at.slice(0, 10)}
                         {f?.routed && d.routed_at ? ` · routed since ${d.routed_at.slice(0, 10)}` : ""}
@@ -242,11 +253,11 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
                       </span>
                     </td>
                     <td className="px-4 py-2.5 align-middle max-sm:p-0">
-                      <DomainStatus f={f} d={d} to={hostOf(d.redirect_to)} serverName={serverName} checking={checking && !f} known={!!check?.routing_known} running={running} address={address} now={checkedAt} />
+                      <DomainStatus f={f} d={d} to={hostOf(d.redirect_to)} serverName={serverName} checking={checking && !f} known={!!check?.routing_known} running={running} address={address} now={checkedAt} locked={behindLogin(service)} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right align-middle max-sm:self-start max-sm:p-0">
                       <span className="inline-flex gap-1">
-                        {!isWild && !d.redirect_to && f?.routed && !f.routed_redirect_to && (
+                        {!isWild && !d.redirect_to && f?.routed && !f.routed_redirect_to && !(d.temporary && !d.certificate_at && behindLogin(service)) && (
                           <a
                             href={domainURL(d)}
                             target="_blank"
@@ -303,7 +314,6 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
               <span className="min-w-0 flex-[1_1_320px]">
                 Adding, removing or redirecting a domain takes effect at {name}&apos;s next deploy. DNS, certificates and redirects are checked when
                 this page opens{check ? <>: last at {new Date(check.checked_at).toTimeString().slice(0, 5)}.</> : checking ? ": checking…" : "."}
-                {list.some((d) => d.temporary) && ` A temporary name under sslip.io is ${TEMPORARY_NOTE.charAt(0).toLowerCase()}${TEMPORARY_NOTE.slice(1)}`}
               </span>
               <button type="button" className={outline} disabled={checking} onClick={() => refetch()}>
                 {checking ? "Checking…" : "Check again"}
@@ -316,7 +326,7 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
       <div className="flex flex-col gap-4 p-4">
         {service.port === 0 && (
           <div className="flex flex-col gap-1">
-            <p className="text-[13px] font-medium text-fg">{name} has no port, so it can&apos;t take a domain</p>
+            <p className="text-[13px] font-medium text-fg">{name} has no port, so it can&apos;t take a domain or a temporary address</p>
             <p className="text-[13px] leading-[19px] text-muted">
               Traefik routes a domain to the port a service listens on. {name} has none, which is right for a queue worker or a cron
               job: nothing reaches it from outside, and other services don&apos;t call it. To serve HTTP from {name}, set its port
@@ -441,6 +451,24 @@ export function Domains({ service, serviceId, server, canDeploy, deployLabel, de
           }}
         />
       )}
+      {addingTemporary && temporary && (
+        <AddTemporaryAddress
+          service={service}
+          serviceId={serviceId}
+          serverName={serverName}
+          info={temporary}
+          deployable={deployable}
+          confirms={!!deployConfirms}
+          onClose={() => onAddingTemporary?.(false)}
+          onAdded={(deploy) => {
+            onAddingTemporary?.(false);
+            invalidate();
+            // A login or an allowlist may have come with it.
+            queryClient.invalidateQueries({ queryKey: ["service", serviceId] });
+            if (deploy) onDeploy();
+          }}
+        />
+      )}
       {redirecting && (
         <RedirectDialog
           d={redirecting}
@@ -507,7 +535,7 @@ function Mark({ ok, text, tone }: { ok: boolean; text: string; tone?: "warn" | "
 /** The board's Status column: DNS and TLS marks, and Redirects for a name
  *  that redirects (to: where), or "Waits for the next deploy", and below
  *  them what is wrong, when something is. */
-function DomainStatus({ f, d, to, serverName, checking, known, running, address, now }: { f: Fact; d: Domain; to: string; serverName: string; checking: boolean; known: boolean; running: boolean; address: string; now: number }) {
+function DomainStatus({ f, d, to, serverName, checking, known, running, address, now, locked }: { f: Fact; d: Domain; to: string; serverName: string; checking: boolean; known: boolean; running: boolean; address: string; now: number; /** Behind a login: a temporary name answers over HTTPS only. */ locked: boolean }) {
   if (checking) return <span className="text-xs text-muted motion-safe:animate-pulse">Checking…</span>;
   if (!f) return <span className="text-xs text-muted">—</span>;
   if (running && known && (!f.routed || (f.routed_redirect_to ?? "") !== to))
@@ -537,7 +565,7 @@ function DomainStatus({ f, d, to, serverName, checking, known, running, address,
       : f.certificate === "unknown"
       ? `Certificate couldn't be read: ${address ? "the server didn't answer on 443" : "the server's address is unknown"}`
       : running && f.routed && d.temporary
-      ? "Certificate pending: answers over HTTP meanwhile"
+      ? `Certificate pending: answers ${locked ? "once it’s issued" : "over HTTP meanwhile"}`
       : `No certificate yet: ${!running ? "the service isn't running" : f.routed ? "Let's Encrypt hasn't issued it, check the DNS" : "after DNS and the next deploy"}`;
   // What the server answered for it: 200 behind a proxy that serves the name
   // itself, or a redirect to somewhere else.

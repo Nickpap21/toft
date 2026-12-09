@@ -71,6 +71,7 @@ func TestDefaultMemoryMB(t *testing.T) {
 		{"", "axllent/mailpit", 64},
 		{"", "dpage/pgadmin4:9", 512}, // typed in: a tool when created (NewKindOf)
 		{"", "docker.io/library/adminer:5@sha256:abc", 64},
+		{"grafana", "grafana/grafana:10.4.2", 512},
 	} {
 		if got := DefaultMemoryMB(NewKindOf(c.slug, c.image), c.slug, c.image); got != c.want {
 			t.Errorf("DefaultMemoryMB(%q, %q) = %d, want %d", c.slug, c.image, got, c.want)
