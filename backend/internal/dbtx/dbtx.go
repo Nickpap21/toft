@@ -47,7 +47,20 @@ func (r Runner) InTx(ctx context.Context, fn func(ctx context.Context) error) er
 	return nil
 }
 
-// Active reports whether ctx carries InTx's transaction.
+// InSnapshot runs fn's reads as of one moment: a read-only REPEATABLE READ
+// transaction, whose snapshot Postgres takes at fn's first statement. What
+// commits after that, fn's later reads don't see. Like InTx it is one
+// connection.
+func (r Runner) InSnapshot(ctx context.Context, fn func(ctx context.Context) error) error {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // it only read
+	return fn(context.WithValue(ctx, key{}, tx))
+}
+
+// Active reports whether ctx carries InTx's transaction, or InSnapshot's.
 func Active(ctx context.Context) bool {
 	_, ok := ctx.Value(key{}).(pgx.Tx)
 	return ok

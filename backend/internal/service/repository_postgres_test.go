@@ -421,6 +421,9 @@ func (a *seqAddresser) Address(context.Context, string, string, string) (string,
 	return n, nil
 }
 func (a *seqAddresser) ServerAddress(context.Context, string) (string, error) { return "", nil }
+func (a *seqAddresser) AddressOf(context.Context, string, string, string, string, string) (string, error) {
+	return "", nil
+}
 func (a *seqAddresser) AddressIn(ctx context.Context, _, _, serverID, name string) (string, error) {
 	return a.Address(ctx, "", serverID, name)
 }

@@ -428,6 +428,12 @@ const (
 	DomainCheckRedirectWrong   DomainCheckRedirect = "wrong"
 )
 
+// Defines values for DomainCreateInputProtection.
+const (
+	CallerAddress DomainCreateInputProtection = "caller_address"
+	Login         DomainCreateInputProtection = "login"
+)
+
 // Defines values for EnvVarSpecGenerate.
 const (
 	Hex64 EnvVarSpecGenerate = "hex64"
@@ -1209,9 +1215,9 @@ const (
 
 // Defines values for ServiceAddressReason.
 const (
-	Empty           ServiceAddressReason = ""
-	NoPublicAddress ServiceAddressReason = "no_public_address"
-	NotWeb          ServiceAddressReason = "not_web"
+	ServiceAddressReasonEmpty           ServiceAddressReason = ""
+	ServiceAddressReasonNoPublicAddress ServiceAddressReason = "no_public_address"
+	ServiceAddressReasonNotWeb          ServiceAddressReason = "not_web"
 )
 
 // Defines values for ServiceCreateInputContainerHealth.
@@ -1269,6 +1275,21 @@ const (
 const (
 	TemplateKindCompose TemplateKind = "compose"
 	TemplateKindImage   TemplateKind = "image"
+)
+
+// Defines values for TemporaryAddressProtection.
+const (
+	TemporaryAddressProtectionEmpty    TemporaryAddressProtection = ""
+	TemporaryAddressProtectionOffered  TemporaryAddressProtection = "offered"
+	TemporaryAddressProtectionRequired TemporaryAddressProtection = "required"
+)
+
+// Defines values for TemporaryAddressReason.
+const (
+	Empty           TemporaryAddressReason = ""
+	NoHttpPort      TemporaryAddressReason = "no_http_port"
+	NoPublicAddress TemporaryAddressReason = "no_public_address"
+	TemporaryExists TemporaryAddressReason = "temporary_exists"
 )
 
 // Defines values for ThemeInputTheme.
@@ -3395,14 +3416,53 @@ type DomainCheck struct {
 // DomainCheckRedirect What the service's server answers for it, when it redirects and is routed: ok sends a visitor to https://<target>/, wrong answers anything else, unknown couldn't be asked. Absent otherwise.
 type DomainCheckRedirect string
 
-// DomainCreateInput defines model for DomainCreateInput.
+// DomainCreateInput A hostname, or temporary true.
 type DomainCreateInput struct {
-	Hostname          string `json:"hostname"`
-	RedirectPermanent *bool  `json:"redirect_permanent,omitempty"`
+	Hostname *string `json:"hostname,omitempty"`
+
+	// Protection With temporary. login puts a generated basic auth in front of the service; caller_address allows only the caller's address, as Toft sees it.
+	Protection        *DomainCreateInputProtection `json:"protection,omitempty"`
+	RedirectPermanent *bool                        `json:"redirect_permanent,omitempty"`
 
 	// RedirectTo Redirect to this domain of the same service instead of serving the app. Adding a name with its www, the target is added first.
 	RedirectTo *string `json:"redirect_to"`
-	TlsEnabled *bool   `json:"tls_enabled,omitempty"`
+
+	// Temporary Give the service its temporary (sslip.io) address instead of a hostname.
+	Temporary  *bool `json:"temporary,omitempty"`
+	TlsEnabled *bool `json:"tls_enabled,omitempty"`
+}
+
+// DomainCreateInputProtection With temporary. login puts a generated basic auth in front of the service; caller_address allows only the caller's address, as Toft sees it.
+type DomainCreateInputProtection string
+
+// DomainCreated defines model for DomainCreated.
+type DomainCreated struct {
+	// CertificateAt When a valid certificate was first seen for it; null while one is pending, and it answers over HTTP if it is temporary.
+	CertificateAt *time.Time `json:"certificate_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	CreatedBy     string     `json:"created_by"`
+	Hostname      string     `json:"hostname"`
+	Id            string     `json:"id"`
+
+	// Login The basic auth protection login put in front of the service. The password is returned this once.
+	Login *struct {
+		Password string `json:"password"`
+		User     string `json:"user"`
+	} `json:"login,omitempty"`
+
+	// RedirectPermanent A permanent redirect, which browsers remember, or a temporary one. Meaningful only with redirect_to.
+	RedirectPermanent bool `json:"redirect_permanent"`
+
+	// RedirectTo The id of the service's domain its visitors are sent to, keeping the path and query; null serves the app.
+	RedirectTo *string    `json:"redirect_to"`
+	RoutedAt   *time.Time `json:"routed_at"`
+	ServiceId  string     `json:"service_id"`
+	Status     string     `json:"status"`
+
+	// Temporary Under sslip.io (D-150).
+	Temporary  bool      `json:"temporary"`
+	TlsEnabled bool      `json:"tls_enabled"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // DomainRedirectInput defines model for DomainRedirectInput.
@@ -6841,6 +6901,27 @@ type Template struct {
 
 // TemplateKind image: one container of docker_image. compose: a stack from compose_content, created as a compose service whose domain goes to route_service on default_port; docker_image and network_alias are empty (D-147).
 type TemplateKind string
+
+// TemporaryAddress defines model for TemporaryAddress.
+type TemporaryAddress struct {
+	// CallerAddress The caller's address as Toft sees it, which protection caller_address would allow. Empty when it isn't a public IPv4 address.
+	CallerAddress string `json:"caller_address"`
+
+	// Hostname The name it would get, or the one it has (reason temporary_exists). Empty with the other reasons.
+	Hostname string `json:"hostname"`
+
+	// Protection required for a service with no login of its own and neither basic auth nor an IP allowlist; offered for an admin tool with neither.
+	Protection TemporaryAddressProtection `json:"protection"`
+
+	// Reason Why it gets none now.
+	Reason TemporaryAddressReason `json:"reason"`
+}
+
+// TemporaryAddressProtection required for a service with no login of its own and neither basic auth nor an IP allowlist; offered for an admin tool with neither.
+type TemporaryAddressProtection string
+
+// TemporaryAddressReason Why it gets none now.
+type TemporaryAddressReason string
 
 // ThemeInput defines model for ThemeInput.
 type ThemeInput struct {

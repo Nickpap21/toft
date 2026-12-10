@@ -555,6 +555,10 @@ func (h *Handler) handleUpdateConfig(c *gin.Context) {
 			respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "alias_taken"})
 			return
 		}
+		if errors.Is(err, ErrProtectionRequired) {
+			respond.ErrorData(c, http.StatusConflict, "Remove the temporary address first: "+err.Error(), gin.H{"code": "protection_required"})
+			return
+		}
 		if writePolicyError(c, err) || writeConfigError(c, err) {
 			return
 		}

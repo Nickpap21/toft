@@ -15,6 +15,7 @@ import (
 	"github.com/Nickpap21/toft/backend/internal/environment"
 	"github.com/Nickpap21/toft/backend/internal/envvar"
 	"github.com/Nickpap21/toft/backend/internal/inbox"
+	"github.com/Nickpap21/toft/backend/internal/org"
 	"github.com/Nickpap21/toft/backend/internal/preview"
 	"github.com/Nickpap21/toft/backend/internal/project"
 	"github.com/Nickpap21/toft/backend/internal/server"
@@ -200,6 +201,7 @@ type serviceAddresses struct {
 	hosts    previewHosts
 	envs     *environment.Service
 	projects *project.Service
+	orgs     *org.Service
 	previews *preview.Service
 	domains  *domain.Service
 }
@@ -222,6 +224,28 @@ func (a serviceAddresses) AddressIn(ctx context.Context, project, environment, s
 		return "", service.ErrNoPublicAddress
 	}
 	return h, err
+}
+
+func (a serviceAddresses) AddressOf(ctx context.Context, environmentID, projectID, orgID, serverID, name string) (string, error) {
+	if environmentID != "" {
+		return a.Address(ctx, environmentID, serverID, name)
+	}
+	// No environment in the name: <service>-<project>, or <service>-<workspace>.
+	scope := ""
+	if projectID != "" {
+		p, err := a.projects.GetProject(ctx, projectID)
+		if err != nil {
+			return "", fmt.Errorf("its project: %w", err)
+		}
+		scope = p.Name
+	} else {
+		o, err := a.orgs.GetByID(ctx, orgID)
+		if err != nil {
+			return "", fmt.Errorf("its workspace: %w", err)
+		}
+		scope = o.Name
+	}
+	return a.AddressIn(ctx, scope, "", serverID, name)
 }
 
 func (a serviceAddresses) ServerAddress(ctx context.Context, serverID string) (string, error) {

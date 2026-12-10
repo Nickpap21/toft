@@ -79,6 +79,7 @@ import {
 } from "../settings-resources";
 import { DeployStrategyField } from "../deploy-strategy-field";
 import { Domains } from "../domains";
+import { useTemporaryAddress } from "../temporary-address";
 import { AdminLoginRow } from "../admin-password-reset";
 import type { Environment } from "@/lib/api/environment.service";
 import { ConfigFiles } from "../config-files";
@@ -399,6 +400,10 @@ export function SettingsTab({
             : undefined,
         );
       queryClient.invalidateQueries({ queryKey: ["service", serviceId] });
+      // Its port or access control may have changed what it would get.
+      queryClient.invalidateQueries({
+        queryKey: ["temporary-address", serviceId],
+      });
       queryClient.invalidateQueries({
         queryKey: ["service-resources", serviceId],
       });
@@ -669,6 +674,11 @@ export function SettingsTab({
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [addingDomain, setAddingDomain] = useState(false);
+  const [addingTemporary, setAddingTemporary] = useState(false);
+  const { data: temporary } = useTemporaryAddress(
+    serviceId,
+    canDeploy && service.port > 0,
+  );
   // Isolation shows its summary until Change; the form stays open while it
   // has edits or a policy result, or the saved level can't run there.
   const [isoOpen, setIsoOpen] = useState(false);
@@ -828,13 +838,24 @@ export function SettingsTab({
             chip={unsaved("domains")}
             action={
               canDeploy && service.port > 0 ? (
-                <button
-                  type="button"
-                  className={small}
-                  onClick={() => setAddingDomain(true)}
-                >
-                  Add domain
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {temporary && !temporary.reason && (
+                    <button
+                      type="button"
+                      className={small}
+                      onClick={() => setAddingTemporary(true)}
+                    >
+                      Add a temporary address
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={small}
+                    onClick={() => setAddingDomain(true)}
+                  >
+                    Add domain
+                  </button>
+                </div>
               ) : undefined
             }
             flush
@@ -884,6 +905,8 @@ export function SettingsTab({
               deployConfirms={!!env?.protected}
               adding={addingDomain}
               onAdding={setAddingDomain}
+              addingTemporary={addingTemporary}
+              onAddingTemporary={setAddingTemporary}
             >
               {isCompose ? (
                 <ComposeRouting

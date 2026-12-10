@@ -731,6 +731,7 @@ type Service struct {
 	serviceManager ServiceManagerOps
 	serverSvc      *server.Service
 	domainSvc      *domainPkg.Service
+	routing        *RoutingSnapshot
 	envVarProvider EnvVarProvider
 	envVarSetter   EnvVarSetter
 	envSvc         *envPkg.Service

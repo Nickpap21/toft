@@ -819,6 +819,7 @@ func main() {
 	projectSvc.WithEnvCreator(&projectEnvCreator{envSvc: environmentSvc})
 	serviceSvc := service.NewServiceManager(serviceRepo, logger.Named("service"))
 	domainSvc := domain.NewService(domainRepo, serviceSvc, logger.Named("domain"))
+	domainSvc.WithTransactor(dbtx.NewRunner(pool))
 	domainChecker := domain.NewChecker(domainRepo, serviceSvc, domainServers{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP},
 		domain.NetProber{}, logger.Named("domain.check"))
 	envvarSvc := envvar.NewService(envvarRepo, logger.Named("envvar"))
@@ -1017,6 +1018,11 @@ func main() {
 	webhookHandler := webhook.NewHandler(serviceSvc, deploymentSvc, serverSvc, domainSvc, envvarSvc, environmentSvc, projectSvc,
 		webhook.NewSecrets(webhook.NewPostgresRepository(pool), keys), logger.Named("webhook.handler"))
 	webhookHandler.WithAudit(orgSvc)
+	// A deploy reads a service's access control and its domains as of one
+	// moment, whichever way it starts.
+	routing := deployment.NewRoutingSnapshot(dbtx.NewRunner(pool), serviceSvc)
+	deploymentSvc.WithRoutingSnapshot(routing)
+	webhookHandler.WithRoutingSnapshot(routing)
 	// A temporary name's first certificate redeploys its service (D-150).
 	domainSvc.WithRedeployer(webhookHandler)
 	domainChecker.WithRedeployer(webhookHandler)
@@ -1060,7 +1066,7 @@ func main() {
 		previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, orgSvc, lookupIPv4,
 		appNetworks == config.AppNetworksIsolated, logger.Named("preview"))
 	environmentSvc.WithPreviews(previewRemovals{previewSvc})
-	serviceSvc.WithAddresser(serviceAddresses{hosts: previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, envs: environmentSvc, projects: projectSvc, previews: previewSvc, domains: domainSvc})
+	serviceSvc.WithAddresser(serviceAddresses{hosts: previewHosts{servers: serverSvc, domain: instanceSvc.PanelDomain, panelIP: cfg.PanelIP}, envs: environmentSvc, projects: projectSvc, orgs: orgSvc, previews: previewSvc, domains: domainSvc})
 	codeSvc.WithPreviews(previewRemovals{previewSvc})
 	deploymentSvc.WithPreviews(previewEvictor{previewSvc}, panelLedger{local: localOrchestrator, services: serviceRepo}, serviceSvc)
 	inboxSvc.WithPreviews(previewApprovals{previewSvc})

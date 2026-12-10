@@ -148,6 +148,10 @@ type Addresser interface {
 	// ServerAddress is the public IPv4 a server's names point at, "" when it
 	// has none.
 	ServerAddress(ctx context.Context, serverID string) (string, error)
+	// AddressOf names the address of a service that exists, by where it
+	// lives: an environment's as Address, a project's (environmentID "")
+	// <service>-<project>, a workspace's <service>-<workspace>.
+	AddressOf(ctx context.Context, environmentID, projectID, orgID, serverID, name string) (string, error)
 }
 
 // ErrAddressTaken: another service took the address named for a new one
@@ -1036,6 +1040,18 @@ func (s *ServiceManager) UpdateConfig(ctx context.Context, id string, input Upda
 	existing, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get service: %w", err)
+	}
+	// The protection a temporary address was added behind stays while the
+	// address does.
+	if input.BasicAuthUser == "" && len(input.IPAllowlist) == 0 && (existing.BasicAuthUser != "" || len(existing.IPAllowlist) > 0) &&
+		noLogin(existing.AddonSlug, existing.DockerImage) {
+		has, err := s.repo.HasTemporaryAddress(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if has {
+			return nil, ErrProtectionRequired
+		}
 	}
 	repositoryID := existing.RepositoryID
 	if input.RepositoryID != nil {
@@ -1969,6 +1985,91 @@ func (s *ServiceManager) TestHealthCheck(ctx context.Context, id, path string, p
 		return HealthTestResult{}, ErrNotRunning
 	}
 	return tester.TestHealthCheck(ctx, containers[0], path, port, timeoutSec)
+}
+
+// noLogin reports whether the app has no login of its own: its catalog
+// template's NoLogin, an image typed in judged as the template that runs it.
+func noLogin(addonSlug, image string) bool {
+	if t, ok := catalog.Get(addonSlug); ok {
+		return t.NoLogin
+	}
+	for _, t := range catalog.All() {
+		if t.NoLogin && resources.SameImage(t.DockerImage, image) {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrProtectionRequired: a config save would take basic auth and the IP
+// allowlist off a service that has no login of its own while it has a
+// temporary address (plan 2026-12-09).
+var ErrProtectionRequired = errors.New("this service has no login of its own, so basic auth or an IP allowlist stays in front of it while it has a temporary address")
+
+// TemporaryAddress is the service as a temporary address needs it (plan
+// 2026-12-09). It has an HTTP port when it has a port, isn't a worker, and
+// its catalog template's port speaks HTTP, whatever its port is set to
+// now; without a template, when its image isn't a database's or a
+// cache's (domain.ErrNoHTTPPort). Its Hostname is "" when its server has
+// no public IPv4 to name one at. Satisfies domain.ServiceRouting.
+func (s *ServiceManager) TemporaryAddress(ctx context.Context, id string) (domain.TemporaryTarget, error) {
+	svc, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return domain.TemporaryTarget{}, fmt.Errorf("get service: %w", err)
+	}
+	speaksHTTP := resources.KindOf("", svc.DockerImage) != resources.KindDatabase && resources.KindOf("", svc.DockerImage) != resources.KindCache
+	if t, ok := catalog.Get(svc.AddonSlug); ok {
+		speaksHTTP = t.HTTP
+	}
+	if svc.Port <= 0 || svc.Type == TypeWorker || !speaksHTTP {
+		return domain.TemporaryTarget{}, domain.ErrNoHTTPPort
+	}
+	t := domain.TemporaryTarget{Protected: svc.BasicAuthUser != "" || len(svc.IPAllowlist) > 0}
+	switch {
+	case t.Protected:
+	case noLogin(svc.AddonSlug, svc.DockerImage):
+		t.Protection = domain.ProtectionRequired
+	case resources.NewKindOf(svc.AddonSlug, svc.DockerImage) == resources.KindTool:
+		t.Protection = domain.ProtectionOffered
+	}
+	if s.addresser == nil {
+		return t, nil
+	}
+	t.Hostname, err = s.addresser.AddressOf(ctx, svc.EnvironmentID, svc.ProjectID, svc.ScopedOrgID, svc.ServerID, svc.Name)
+	if err != nil && !errors.Is(err, ErrNoPublicAddress) {
+		return domain.TemporaryTarget{}, fmt.Errorf("name its address: %w", err)
+	}
+	return t, nil
+}
+
+// AccessControl is the access control in front of the service's routes,
+// read on the context's transaction (deployment.RoutingSnapshot).
+func (s *ServiceManager) AccessControl(ctx context.Context, id string) (AccessControl, error) {
+	svc, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return AccessControl{}, fmt.Errorf("get service: %w", err)
+	}
+	return svc.ToAccessControl(), nil
+}
+
+// SetGeneratedLogin puts basic auth in front of the service: user toft and
+// a password made here, as a create's temporary login. In the context's
+// transaction. Satisfies domain.ServiceRouting.
+func (s *ServiceManager) SetGeneratedLogin(ctx context.Context, id string) (domain.Login, error) {
+	login := domain.Login{User: catalog.TemporaryLoginUser, Password: generatedSecret("")}
+	if err := s.repo.SetAccessControl(ctx, id, login.User, login.Password, nil); err != nil {
+		return domain.Login{}, err
+	}
+	return login, nil
+}
+
+// SetAllowlist allows the service only address, with no basic auth. In the
+// context's transaction. Satisfies domain.ServiceRouting.
+func (s *ServiceManager) SetAllowlist(ctx context.Context, id, address string) error {
+	if err := validateAccessControl("", []string{address}); err != nil {
+		return err
+	}
+	return s.repo.SetAccessControl(ctx, id, "", "", []string{address})
 }
 
 // DomainTarget is where the service's domains go: the port Traefik routes

@@ -1,4 +1,12 @@
 import { fetchAPI } from "./client";
+import type { components } from "./schema";
+
+/** What adding a temporary (sslip.io) address to a service would do now. */
+export type TemporaryAddress = components["schemas"]["TemporaryAddress"];
+/** A temporary address just added, with the login Toft made for it, shown once. */
+export type TemporaryCreated = components["schemas"]["DomainCreated"];
+/** What stands in front of a service added with its temporary address. */
+export type Protection = "login" | "caller_address";
 
 export type DomainStatus = "pending" | "verified" | "failed";
 
@@ -59,6 +67,18 @@ export const domainService = {
         fetchAPI<Domain>(`/api/v1/services/${serviceId}/domains`, {
             method: "POST",
             body: JSON.stringify({ hostname, tls_enabled: true, ...(redirect && { redirect_to: redirect.to, redirect_permanent: redirect.permanent }) }),
+        }),
+
+    temporary: (serviceId: string) =>
+        fetchAPI<TemporaryAddress>(`/api/v1/services/${serviceId}/domains/temporary`),
+
+    /** Adds the service's temporary address, behind protection when given: a
+     *  login Toft makes comes back once, and caller_address allows only the
+     *  address Toft sees the caller at. */
+    createTemporary: (serviceId: string, protection?: Protection) =>
+        fetchAPI<TemporaryCreated>(`/api/v1/services/${serviceId}/domains`, {
+            method: "POST",
+            body: JSON.stringify({ temporary: true, ...(protection && { protection }) }),
         }),
 
     /** Redirects the domain to another of the service's (to), or serves the app again (null). */

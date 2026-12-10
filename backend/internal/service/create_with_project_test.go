@@ -32,6 +32,9 @@ func (namedAddresser) Address(context.Context, string, string, string) (string, 
 	return "", nil
 }
 func (namedAddresser) ServerAddress(context.Context, string) (string, error) { return "", nil }
+func (namedAddresser) AddressOf(context.Context, string, string, string, string, string) (string, error) {
+	return "", nil
+}
 func (namedAddresser) AddressIn(_ context.Context, _, environment, _, name string) (string, error) {
 	return name + "-" + environment + ".203-0-113-10.sslip.io", nil
 }

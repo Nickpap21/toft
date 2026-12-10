@@ -56,7 +56,12 @@ type routing struct {
 	port    int
 	routed  map[string]string
 	running bool
+	// temporary is what a temporary address is named and needs.
+	temporary TemporaryTarget
+	preview   bool
 }
+
+func (r routing) IsPreviewCopy(context.Context, string) (bool, error) { return r.preview, nil }
 
 func (r routing) CheckOwnership(_ context.Context, id, orgID string) (bool, error) {
 	return id == "s1" && orgID == "org-a", nil
@@ -67,6 +72,13 @@ func (r routing) DomainTarget(context.Context, string) (int, string, error) {
 func (r routing) RoutedHosts(context.Context, string) (map[string]string, bool, error) {
 	return r.routed, r.running, nil
 }
+func (r routing) TemporaryAddress(context.Context, string) (TemporaryTarget, error) {
+	return r.temporary, nil
+}
+func (r routing) SetGeneratedLogin(context.Context, string) (Login, error) {
+	return Login{User: "toft", Password: "generated"}, nil
+}
+func (r routing) SetAllowlist(context.Context, string, string) error { return nil }
 
 type servers struct{ facts ServerFacts }
 

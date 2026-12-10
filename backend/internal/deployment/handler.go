@@ -230,9 +230,7 @@ func (h *Handler) rollback(c *gin.Context) {
 		return
 	}
 
-	hostnames, certified, redirects := h.service.hostnamesForService(c.Request.Context(), serviceID)
-	access := svc.ToAccessControl()
-	access.Certified, access.Redirects = certified, redirects
+	hostnames, access := h.service.routingFor(c.Request.Context(), svc)
 
 	envVars, err := h.service.envVarProvider.ListAllForDeployment(c.Request.Context(), serviceID)
 	if err != nil {

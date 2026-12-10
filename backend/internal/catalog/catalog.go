@@ -88,6 +88,13 @@ type Template struct {
 	// AdminReset is how Reset gives that login a new password (D-160); nil
 	// for none (a database root: other services connect with it).
 	AdminReset *AdminReset `json:"-"`
+	// HTTP: its port speaks HTTP, so a web address has something to open.
+	// The zero value refuses a temporary address: a new template gets none
+	// until someone decides.
+	HTTP bool `json:"-"`
+	// NoLogin: the app has no login of its own, so a temporary address
+	// needs basic auth or an IP allowlist in front of it.
+	NoLogin bool `json:"-"`
 }
 
 // AdminReset runs Argv in the service's running container (its compose
@@ -147,6 +154,8 @@ var retired = withKinds([]Template{
 	{
 		// Replaced by Mailpit: its image is amd64-only and unmaintained.
 		Slug:         "mailhog",
+		HTTP:         true,
+		NoLogin:      true,
 		Name:         "MailHog",
 		Category:     "tools",
 		Description:  "Web and API based SMTP testing tool. Catches all outgoing email.",
@@ -223,6 +232,7 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:         "pgadmin",
+		HTTP:         true,
 		Name:         "pgAdmin",
 		Category:     "tools",
 		Description:  "Web-based administration tool for PostgreSQL.",
@@ -253,6 +263,7 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:         "phpmyadmin",
+		HTTP:         true,
 		Name:         "phpMyAdmin",
 		Category:     "tools",
 		Description:  "Web interface for MySQL administration.",
@@ -269,6 +280,8 @@ var templates = withKinds([]Template{
 		// amd64 and arm64. Mail is kept in a temporary file, as MailHog kept
 		// it in memory.
 		Slug:         "mailpit",
+		HTTP:         true,
+		NoLogin:      true,
 		Name:         "Mailpit",
 		Category:     "tools",
 		Description:  "Web and API based SMTP testing tool. Catches all outgoing email on port 1025.",
@@ -280,6 +293,7 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:        "minio",
+		HTTP:        true,
 		Name:        "MinIO",
 		Category:    "storage",
 		Description: "High-performance S3-compatible object storage.",
@@ -305,6 +319,7 @@ var templates = withKinds([]Template{
 		// index in memory, and its scoped keys separate collections, not
 		// tenants.
 		Slug:         "typesense",
+		HTTP:         true,
 		Name:         "Typesense",
 		Category:     "database",
 		Description:  "Typo-tolerant search engine, with its index on a volume.",
@@ -320,6 +335,8 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:         "redisinsight",
+		HTTP:         true,
+		NoLogin:      true,
 		Name:         "RedisInsight",
 		Category:     "tools",
 		Description:  "Official Redis GUI — browser-based tool for visualising data, running commands, and profiling Redis.",
@@ -333,6 +350,7 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:         "adminer",
+		HTTP:         true,
 		Name:         "Adminer",
 		Category:     "tools",
 		Description:  "Lightweight database management tool supporting MySQL, PostgreSQL, SQLite and more.",
@@ -366,6 +384,7 @@ var templates = withKinds([]Template{
 	// ── Web / static file serving ─────────────────────────────────────────────
 	{
 		Slug:         "nginx",
+		HTTP:         true,
 		Name:         "Nginx",
 		Category:     "tools",
 		Description:  "High-performance web server and reverse proxy. Use to serve static files from a named volume or a host bind-mount.",
@@ -391,6 +410,8 @@ var templates = withKinds([]Template{
 	// ── Observability stack (PLG) ──────────────────────────────────────────────
 	{
 		Slug:            "loki",
+		HTTP:            true,
+		NoLogin:         true,
 		Name:            "Loki",
 		Category:        "observability",
 		Description:     "Horizontally-scalable log aggregation system by Grafana Labs. Zero-instrumentation: uses the Docker log driver.",
@@ -403,6 +424,8 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:            "prometheus",
+		HTTP:            true,
+		NoLogin:         true,
 		Name:            "Prometheus",
 		Category:        "observability",
 		Description:     "Open-source monitoring and alerting toolkit. Scrapes metrics from instrumented services.",
@@ -415,6 +438,7 @@ var templates = withKinds([]Template{
 	},
 	{
 		Slug:         "grafana",
+		HTTP:         true,
 		Name:         "Grafana",
 		Category:     "observability",
 		Description:  "Visualisation and analytics platform. Connects to Loki and Prometheus for unified dashboards.",
@@ -462,13 +486,13 @@ datasources:
 	{
 		Kind: KindCompose, Slug: "uptime-kuma", Name: "Uptime Kuma", Category: "apps",
 		Description:    "Uptime monitoring with status pages. Docker monitoring is off: Toft's deploy policy refuses the Docker socket.",
-		ComposeContent: composeFile("uptime-kuma"), RouteService: "uptime-kuma", DefaultPort: 3001, ComposeServices: 1, SetupLogin: true,
+		ComposeContent: composeFile("uptime-kuma"), RouteService: "uptime-kuma", DefaultPort: 3001, ComposeServices: 1, HTTP: true, SetupLogin: true,
 		Volumes: []VolumeMount{}, EnvVarSpecs: []EnvVarSpec{},
 	},
 	{
 		Kind: KindCompose, Slug: "plausible", Name: "Plausible", Category: "apps",
 		Description:    "Privacy-friendly web analytics (Community Edition), with PostgreSQL and ClickHouse.",
-		ComposeContent: composeFile("plausible"), RouteService: "plausible", DefaultPort: 8000, ComposeServices: 3, SetupLogin: true,
+		ComposeContent: composeFile("plausible"), RouteService: "plausible", DefaultPort: 8000, ComposeServices: 3, HTTP: true, SetupLogin: true,
 		Volumes: []VolumeMount{},
 		EnvVarSpecs: []EnvVarSpec{
 			{Key: "SECRET_KEY_BASE", Description: "Signs sessions; Plausible derives its TOTP key from it", IsSecret: true, Generate: "long"},
@@ -478,7 +502,7 @@ datasources:
 	{
 		Kind: KindCompose, Slug: "n8n", Name: "n8n", Category: "apps",
 		Description:    "Workflow automation, with PostgreSQL.",
-		ComposeContent: composeFile("n8n"), RouteService: "n8n", DefaultPort: 5678, ComposeServices: 2, SetupLogin: true,
+		ComposeContent: composeFile("n8n"), RouteService: "n8n", DefaultPort: 5678, ComposeServices: 2, HTTP: true, SetupLogin: true,
 		Volumes: []VolumeMount{},
 		EnvVarSpecs: []EnvVarSpec{
 			{Key: "N8N_ENCRYPTION_KEY", Description: "Encrypts the credentials n8n stores; keep it to keep them", IsSecret: true, Generate: "long"},
@@ -488,7 +512,7 @@ datasources:
 	{
 		Kind: KindCompose, Slug: "ghost", Name: "Ghost", Category: "apps",
 		Description:    "Publishing and newsletters, with MySQL. Add mail settings (mail__*) before inviting staff.",
-		ComposeContent: composeFile("ghost"), RouteService: "ghost", DefaultPort: 2368, ComposeServices: 2, SetupLogin: true,
+		ComposeContent: composeFile("ghost"), RouteService: "ghost", DefaultPort: 2368, ComposeServices: 2, HTTP: true, SetupLogin: true,
 		Volumes: []VolumeMount{},
 		EnvVarSpecs: []EnvVarSpec{
 			{Key: "MYSQL_ROOT_PASSWORD", Description: "MySQL's root password", IsSecret: true},
@@ -498,7 +522,7 @@ datasources:
 	{
 		Kind: KindCompose, Slug: "umami", Name: "Umami", Category: "apps",
 		Description:    "Simple web analytics, with PostgreSQL.",
-		ComposeContent: composeFile("umami"), RouteService: "umami", DefaultPort: 3000, ComposeServices: 3,
+		ComposeContent: composeFile("umami"), RouteService: "umami", DefaultPort: 3000, ComposeServices: 3, HTTP: true,
 		Volumes: []VolumeMount{},
 		EnvVarSpecs: []EnvVarSpec{
 			{Key: "APP_SECRET", Description: "Signs sessions", IsSecret: true, Generate: "long"},
