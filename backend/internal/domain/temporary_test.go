@@ -196,11 +196,21 @@ func TestTemporaryAddress(t *testing.T) {
 	require.Equal(t, []string{caller}, allowlist)
 
 	// Protection on a service that has one already is refused: it would
-	// replace a login or an allowlist someone set.
+	// replace a login or an allowlist someone set. With its address added,
+	// the refusal is the one the read gives: it has one.
+	var mailhog string
+	require.NoError(t, db.QueryRow(ctx, `SELECT id::text FROM services WHERE name = 'mailhog'`).Scan(&mailhog))
+	_, err = m.UpdateConfig(ctx, mailhog, service.UpdateConfigInput{Name: "mailhog", Port: 8025, IPAllowlist: []string{"10.0.0.0/8"}})
+	require.NoError(t, err)
 	for _, p := range []string{domain.ProtectionLogin, domain.ProtectionCallerAddress} {
-		_, err = d.AddTemporary(ctx, prometheus, "", p, caller)
+		_, err = d.AddTemporary(ctx, mailhog, "", p, caller)
 		require.ErrorIs(t, err, domain.ErrProtectionExists, p)
+		_, err = d.AddTemporary(ctx, prometheus, "", p, caller)
+		require.ErrorIs(t, err, domain.ErrTemporaryExists, p)
 	}
+	info, err = d.Temporary(ctx, prometheus, caller)
+	require.NoError(t, err)
+	require.Equal(t, "temporary_exists", info.Reason)
 
 	// An admin tool is offered protection and may go without: Grafana is one.
 	grafana := add("grafana", "web", "grafana", "grafana/grafana:11.3.0", 3001)

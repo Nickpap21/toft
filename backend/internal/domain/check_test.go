@@ -58,7 +58,10 @@ type routing struct {
 	running bool
 	// temporary is what a temporary address is named and needs.
 	temporary TemporaryTarget
+	preview   bool
 }
+
+func (r routing) IsPreviewCopy(context.Context, string) (bool, error) { return r.preview, nil }
 
 func (r routing) CheckOwnership(_ context.Context, id, orgID string) (bool, error) {
 	return id == "s1" && orgID == "org-a", nil

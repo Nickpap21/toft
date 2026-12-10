@@ -161,9 +161,7 @@ func (s *Service) Deploy(ctx context.Context, who serviceManager.DeployCaller, s
 		return nil, err
 	}
 
-	hostnames, certified, redirects := s.hostnamesForService(ctx, serviceID)
-	access := svc.ToAccessControl()
-	access.Certified, access.Redirects = certified, redirects
+	hostnames, access := s.routingFor(ctx, svc)
 
 	envVars, err := s.envVarProvider.ListAllForDeployment(ctx, serviceID)
 	if err != nil {
@@ -412,6 +410,19 @@ func (s *Service) previewCopy(ctx context.Context, serviceID string) error {
 		return ErrPreviewService
 	}
 	return nil
+}
+
+// routingFor is what a deploy of svc routes: its hostnames behind its
+// access control, the two as of one moment (RoutingSnapshot).
+func (s *Service) routingFor(ctx context.Context, svc *serviceManager.Service) ([]string, serviceManager.AccessControl) {
+	hostnames := []string{}
+	var certified []string
+	var redirects map[string]serviceManager.Redirect
+	access := s.routing.Read(ctx, svc, s.log, func(ctx context.Context) {
+		hostnames, certified, redirects = s.hostnamesForService(ctx, svc.ID)
+	})
+	access.Certified, access.Redirects = certified, redirects
+	return hostnames, access
 }
 
 // hostnamesForService returns the service's hostnames, and those a

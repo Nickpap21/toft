@@ -98,14 +98,20 @@ var (
 	// ErrHostnameTaken: a hostname belongs to one service on the instance.
 	ErrHostnameTaken = errors.New("this hostname already belongs to a service: each hostname can belong to only one service on the instance")
 
-	// A temporary address refused (AddTemporary).
+	// ErrPreviewService: a preview's copy has the address Toft gave it and
+	// no other.
+	ErrPreviewService = errors.New("a preview's service keeps the address Toft gave it: add the domain to the service it copies")
+
+	// A temporary address refused (AddTemporary), or a name under sslip.io
+	// typed in (Create).
 	ErrNoHTTPPort               = errors.New("this service has no HTTP port, so a web address would have nothing to open")
 	ErrNoPublicAddress          = errors.New("this service's server has no public IPv4 address for an sslip.io name to point at: a domain of your own still works")
 	ErrTemporaryExists          = errors.New("this service already has a temporary address: remove it to get a new one")
-	ErrProtectionRequired       = errors.New("this service has no login of its own: add the address with protection login or caller_address, or set basic auth or an IP allowlist under Access control first")
+	ErrProtectionRequired       = errors.New("this service has no login of its own: set basic auth or an IP allowlist under Access control first, or add its temporary address with protection login or caller_address")
 	ErrProtectionExists         = errors.New("this service already has basic auth or an IP allowlist under Access control: add the address without protection")
 	ErrNoCallerAddress          = errors.New("Toft doesn't see you at a public IPv4 address, so it can't allow only yours: add the address with a login instead")
 	ErrTemporaryTakesNoHostname = errors.New("a temporary address takes no hostname or redirect: Toft names it")
+	ErrTemporaryTakesNoOptions  = errors.New("a temporary address is served over HTTPS and redirects nowhere: leave tls_enabled and redirect_permanent out")
 	ErrProtectionNeedsTemporary = errors.New("protection goes with temporary: true")
 )
 

@@ -57,6 +57,7 @@ type Handler struct {
 	deploymentSvc  *deployment.Service
 	serverSvc      *serverPkg.Service
 	domainSvc      *domainPkg.Service
+	routing        *deployment.RoutingSnapshot
 	envVarProvider deployment.EnvVarProvider
 	envSvc         *envPkg.Service
 	projects       ProjectReader
@@ -72,6 +73,10 @@ type AuditWriter interface {
 
 // WithAudit records Toft's redeploys in the audit log.
 func (h *Handler) WithAudit(a AuditWriter) { h.audit = a }
+
+// WithRoutingSnapshot makes a deploy from here read what it routes as of
+// one moment.
+func (h *Handler) WithRoutingSnapshot(r *deployment.RoutingSnapshot) { h.routing = r }
 
 func NewHandler(
 	serviceSvc ServiceFinder,
@@ -362,8 +367,13 @@ func (h *Handler) inputFor(ctx context.Context, svc *service.Service, orgID stri
 			Password: svc.RegistryPassword,
 		}
 	}
-	hostnames, certified, redirects := h.hostnamesForService(ctx, svc.ID)
-	access := svc.ToAccessControl()
+	// The two as of one moment (deployment.RoutingSnapshot).
+	hostnames := []string{}
+	var certified []string
+	var redirects map[string]service.Redirect
+	access := h.routing.Read(ctx, svc, h.log, func(ctx context.Context) {
+		hostnames, certified, redirects = h.hostnamesForService(ctx, svc.ID)
+	})
 	access.Certified, access.Redirects = certified, redirects
 	return deployment.TriggerInput{
 		ServiceID:            svc.ID,

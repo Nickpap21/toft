@@ -2010,8 +2010,8 @@ var ErrProtectionRequired = errors.New("this service has no login of its own, so
 // 2026-12-09). It has an HTTP port when it has a port, isn't a worker, and
 // its catalog template's port speaks HTTP, whatever its port is set to
 // now; without a template, when its image isn't a database's or a
-// cache's (domain.ErrNoHTTPPort). domain.ErrNoPublicAddress when its
-// server has no public IPv4. Satisfies domain.ServiceRouting.
+// cache's (domain.ErrNoHTTPPort). Its Hostname is "" when its server has
+// no public IPv4 to name one at. Satisfies domain.ServiceRouting.
 func (s *ServiceManager) TemporaryAddress(ctx context.Context, id string) (domain.TemporaryTarget, error) {
 	svc, err := s.repo.GetByID(ctx, id)
 	if err != nil {
@@ -2024,17 +2024,7 @@ func (s *ServiceManager) TemporaryAddress(ctx context.Context, id string) (domai
 	if svc.Port <= 0 || svc.Type == TypeWorker || !speaksHTTP {
 		return domain.TemporaryTarget{}, domain.ErrNoHTTPPort
 	}
-	if s.addresser == nil {
-		return domain.TemporaryTarget{}, domain.ErrNoPublicAddress
-	}
-	h, err := s.addresser.AddressOf(ctx, svc.EnvironmentID, svc.ProjectID, svc.ScopedOrgID, svc.ServerID, svc.Name)
-	if errors.Is(err, ErrNoPublicAddress) {
-		return domain.TemporaryTarget{}, domain.ErrNoPublicAddress
-	}
-	if err != nil {
-		return domain.TemporaryTarget{}, fmt.Errorf("name its address: %w", err)
-	}
-	t := domain.TemporaryTarget{Hostname: h, Protected: svc.BasicAuthUser != "" || len(svc.IPAllowlist) > 0}
+	t := domain.TemporaryTarget{Protected: svc.BasicAuthUser != "" || len(svc.IPAllowlist) > 0}
 	switch {
 	case t.Protected:
 	case noLogin(svc.AddonSlug, svc.DockerImage):
@@ -2042,7 +2032,24 @@ func (s *ServiceManager) TemporaryAddress(ctx context.Context, id string) (domai
 	case resources.NewKindOf(svc.AddonSlug, svc.DockerImage) == resources.KindTool:
 		t.Protection = domain.ProtectionOffered
 	}
+	if s.addresser == nil {
+		return t, nil
+	}
+	t.Hostname, err = s.addresser.AddressOf(ctx, svc.EnvironmentID, svc.ProjectID, svc.ScopedOrgID, svc.ServerID, svc.Name)
+	if err != nil && !errors.Is(err, ErrNoPublicAddress) {
+		return domain.TemporaryTarget{}, fmt.Errorf("name its address: %w", err)
+	}
 	return t, nil
+}
+
+// AccessControl is the access control in front of the service's routes,
+// read on the context's transaction (deployment.RoutingSnapshot).
+func (s *ServiceManager) AccessControl(ctx context.Context, id string) (AccessControl, error) {
+	svc, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return AccessControl{}, fmt.Errorf("get service: %w", err)
+	}
+	return svc.ToAccessControl(), nil
 }
 
 // SetGeneratedLogin puts basic auth in front of the service: user toft and

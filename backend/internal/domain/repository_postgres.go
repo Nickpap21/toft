@@ -163,7 +163,8 @@ func (r *PostgresRepository) ListByService(ctx context.Context, serviceID string
 		return nil, fmt.Errorf("invalid service id %q: %w", serviceID, err)
 	}
 
-	rows, err := r.queries.ListDomainsForService(ctx, pgtype.UUID{Bytes: parsedServiceID, Valid: true})
+	// On the context's transaction: a deploy reads them in its snapshot.
+	rows, err := sqlcdb.New(dbtx.On(ctx, r.db)).ListDomainsForService(ctx, pgtype.UUID{Bytes: parsedServiceID, Valid: true})
 	if err != nil {
 		return nil, fmt.Errorf("ListDomainsForService: %w", err)
 	}

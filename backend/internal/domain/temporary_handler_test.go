@@ -87,11 +87,20 @@ func TestTemporaryAddressRefusalCodes(t *testing.T) {
 		{"a protection Toft doesn't have", tempRouting{}, nil, `{"temporary":true,"protection":"vpn"}`, 400, ""},
 		{"neither a hostname nor temporary", tempRouting{routing: routing{port: 80}}, nil, `{}`, 400, ""},
 		{"no HTTP port", tempRouting{err: ErrNoHTTPPort}, nil, `{"temporary":true}`, 409, "no_http_port"},
-		{"no public address", tempRouting{err: ErrNoPublicAddress}, nil, `{"temporary":true}`, 409, "no_public_address"},
+		{"no public address", tempRouting{}, nil, `{"temporary":true}`, 409, "no_public_address"},
 		{"no login of its own", tempRouting{routing: routing{temporary: TemporaryTarget{Hostname: name, Protection: ProtectionRequired}}}, nil, `{"temporary":true}`, 409, "protection_required"},
 		{"protected already", tempRouting{routing: routing{temporary: TemporaryTarget{Hostname: name, Protected: true}}}, nil, `{"temporary":true,"protection":"login"}`, 409, "protection_exists"},
 		{"one already", tempRouting{routing: routing{temporary: TemporaryTarget{Hostname: name}}}, []Domain{{ID: "d1", Hostname: "docs.198-51-100-7.sslip.io"}}, `{"temporary":true}`, 409, "temporary_exists"},
 		{"a real domain, no port", tempRouting{}, nil, `{"hostname":"app.example.com"}`, 409, "no_port"},
+		{"not over HTTPS", tempRouting{}, nil, `{"temporary":true,"tls_enabled":false}`, 400, "temporary_takes_no_options"},
+		{"a kind of redirect with it", tempRouting{}, nil, `{"temporary":true,"redirect_permanent":false}`, 400, "temporary_takes_no_options"},
+		{"protected already, and one already", tempRouting{routing: routing{temporary: TemporaryTarget{Hostname: name, Protected: true}}}, []Domain{{ID: "d1", Hostname: "docs.198-51-100-7.sslip.io"}}, `{"temporary":true,"protection":"login"}`, 409, "temporary_exists"},
+		// A name under sslip.io typed in follows the same rules.
+		{"typed, no login of its own", tempRouting{routing: routing{port: 80, temporary: TemporaryTarget{Protection: ProtectionRequired}}}, nil, `{"hostname":"loki.203-0-113-10.sslip.io"}`, 409, "protection_required"},
+		{"typed, no HTTP port", tempRouting{routing: routing{port: 5432}, err: ErrNoHTTPPort}, nil, `{"hostname":"db.203-0-113-10.sslip.io"}`, 409, "no_http_port"},
+		{"typed, one already", tempRouting{routing: routing{port: 80}}, []Domain{{ID: "d1", Hostname: "docs.198-51-100-7.sslip.io"}}, `{"hostname":"web.203-0-113-10.sslip.io"}`, 409, "temporary_exists"},
+		{"a preview's copy", tempRouting{routing: routing{port: 80, preview: true}}, nil, `{"hostname":"app.example.com"}`, 409, "preview_service"},
+		{"a preview's copy, temporary", tempRouting{routing: routing{preview: true, temporary: TemporaryTarget{Hostname: name}}}, nil, `{"temporary":true}`, 409, "preview_service"},
 	} {
 		audit := &auditLog{}
 		r := temporaryRouter(t, "developer", &c.services, &checkedRepo{memRepo{domains: c.domains}}, audit)

@@ -1018,6 +1018,11 @@ func main() {
 	webhookHandler := webhook.NewHandler(serviceSvc, deploymentSvc, serverSvc, domainSvc, envvarSvc, environmentSvc, projectSvc,
 		webhook.NewSecrets(webhook.NewPostgresRepository(pool), keys), logger.Named("webhook.handler"))
 	webhookHandler.WithAudit(orgSvc)
+	// A deploy reads a service's access control and its domains as of one
+	// moment, whichever way it starts.
+	routing := deployment.NewRoutingSnapshot(dbtx.NewRunner(pool), serviceSvc)
+	deploymentSvc.WithRoutingSnapshot(routing)
+	webhookHandler.WithRoutingSnapshot(routing)
 	// A temporary name's first certificate redeploys its service (D-150).
 	domainSvc.WithRedeployer(webhookHandler)
 	domainChecker.WithRedeployer(webhookHandler)

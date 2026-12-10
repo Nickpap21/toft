@@ -105,11 +105,14 @@ func (h *Handler) handleTemporary(c *gin.Context) {
 	respond.JSON(c, http.StatusOK, info)
 }
 
-// temporaryRefusals are AddTemporary's answers, each a stable code.
-var temporaryRefusals = []struct {
+// refusals are what a create answers when the service can't take the
+// domain, each a stable code.
+var refusals = []struct {
 	err  error
 	code string
 }{
+	{ErrNoPort, "no_port"},
+	{ErrPreviewService, "preview_service"},
 	{ErrNoHTTPPort, "no_http_port"},
 	{ErrNoPublicAddress, "no_public_address"},
 	{ErrTemporaryExists, "temporary_exists"},
@@ -117,6 +120,17 @@ var temporaryRefusals = []struct {
 	{ErrProtectionExists, "protection_exists"},
 	{ErrNoCallerAddress, "no_caller_address"},
 	{ErrHostnameTaken, "hostname_taken"},
+}
+
+// refused answers err when it is one of refusals, and says whether it did.
+func refused(c *gin.Context, err error) bool {
+	for _, r := range refusals {
+		if errors.Is(err, r.err) {
+			respond.ErrorData(c, http.StatusConflict, r.err.Error(), gin.H{"code": r.code})
+			return true
+		}
+	}
+	return false
 }
 
 // createTemporary adds the service's temporary address (AddTemporary). The
@@ -128,12 +142,13 @@ func (h *Handler) createTemporary(c *gin.Context, serviceID string, input Create
 		respond.ErrorData(c, http.StatusBadRequest, ErrTemporaryTakesNoHostname.Error(), gin.H{"code": "temporary_takes_no_hostname"})
 		return
 	}
+	if !input.TLSEnabled || input.RedirectPermanent != nil {
+		respond.ErrorData(c, http.StatusBadRequest, ErrTemporaryTakesNoOptions.Error(), gin.H{"code": "temporary_takes_no_options"})
+		return
+	}
 	created, err := h.svc.AddTemporary(c.Request.Context(), serviceID, middleware.UserIDFrom(c), input.Protection, c.ClientIP())
-	for _, r := range temporaryRefusals {
-		if errors.Is(err, r.err) {
-			respond.ErrorData(c, http.StatusConflict, r.err.Error(), gin.H{"code": r.code})
-			return
-		}
+	if refused(c, err) {
+		return
 	}
 	if err != nil {
 		h.log.Error("failed to add a temporary address", zap.Error(err), zap.String("service_id", serviceID))
@@ -185,12 +200,7 @@ func (h *Handler) handleCreate(c *gin.Context) {
 		respond.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if errors.Is(err, ErrHostnameTaken) {
-		respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "hostname_taken"})
-		return
-	}
-	if errors.Is(err, ErrNoPort) {
-		respond.ErrorData(c, http.StatusConflict, err.Error(), gin.H{"code": "no_port"})
+	if refused(c, err) {
 		return
 	}
 	if refuseRedirect(c, err) {
