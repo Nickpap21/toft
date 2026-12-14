@@ -1404,7 +1404,12 @@ func buildTraefikLabels(serviceID string, domains []string, port int, ac service
 			// one differently, which would take the name down until the
 			// previous slot is gone. Basic auth and the allowlist are the
 			// target's: the redirect comes first. Over HTTP it goes to the
-			// target in one hop.
+			// target in one hop. The service's basic auth and allowlist
+			// still follow the redirect: Traefik's redirectregex hands a
+			// request its regex doesn't match (a request target of "*" or
+			// "x:y") to the next handler, which here is the app (SEC-031).
+			// Over HTTP that next handler is the redirect to HTTPS, which
+			// matches every URL: no password is asked over plain HTTP.
 			sum := sha256.Sum256(fmt.Appendf(nil, "%s %t", to.Target, to.Permanent))
 			mw := fmt.Sprintf("%s-to-%x", prefix, sum[:4])
 			sum = sha256.Sum256(fmt.Appendf(nil, "%s %s %t", hostname, to.Target, to.Permanent))
@@ -1415,10 +1420,10 @@ func buildTraefikLabels(serviceID string, domains []string, port int, ac service
 			labels[fmt.Sprintf("traefik.http.routers.%s.rule", router)] = fmt.Sprintf("Host(`%s`)", hostname)
 			labels[fmt.Sprintf("traefik.http.routers.%s.entrypoints", router)] = "websecure"
 			labels[fmt.Sprintf("traefik.http.routers.%s.tls.certresolver", router)] = "letsencrypt"
-			labels[fmt.Sprintf("traefik.http.routers.%s.middlewares", router)] = "secure-headers@file," + mw
+			labels[fmt.Sprintf("traefik.http.routers.%s.middlewares", router)] = strings.Join(append([]string{"secure-headers@file", mw}, middlewares[1:]...), ",")
 			labels[fmt.Sprintf("traefik.http.routers.%s-http.rule", router)] = fmt.Sprintf("Host(`%s`)", hostname)
 			labels[fmt.Sprintf("traefik.http.routers.%s-http.entrypoints", router)] = "web"
-			labels[fmt.Sprintf("traefik.http.routers.%s-http.middlewares", router)] = mw
+			labels[fmt.Sprintf("traefik.http.routers.%s-http.middlewares", router)] = mw + ",redirect-to-https@file"
 			continue
 		}
 		routerName := fmt.Sprintf("paas-%s-%d", serviceID[:8], i)

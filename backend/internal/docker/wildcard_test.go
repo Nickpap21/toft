@@ -41,8 +41,11 @@ func TestWildcardDomainLabels(t *testing.T) {
 }
 
 // A name that redirects gets routers and a middleware of its own in place
-// of the serving pair: its own certificate, the path and query kept, and
-// neither basic auth nor the allowlist, which are the target's.
+// of the serving pair: its own certificate, the path and query kept, and the
+// redirect before basic auth and the allowlist, which are the target's. A
+// request the redirect's regex doesn't match goes on to the next handler
+// (Traefik's redirectregex), so over HTTPS the service's basic auth and
+// allowlist come after it, and over HTTP the redirect to HTTPS (SEC-031).
 func TestRedirectLabels(t *testing.T) {
 	const id = "0a1b2c3d-1111-2222-3333-444455556666"
 	ac := service.AccessControl{BasicAuthUser: "u", BasicAuthPassword: "p", IPAllowlist: []string{"10.0.0.0/8"},
@@ -59,11 +62,13 @@ func TestRedirectLabels(t *testing.T) {
 
 	www := redirectRouter(t, l, "www.example.org")
 	require.Regexp(t, `^traefik\.http\.routers\.paas-0a1b2c3d-[0-9a-f]{8}-redirect$`, www)
-	mw := l[www+"-http.middlewares"]
+	mw, _, _ := strings.Cut(l[www+"-http.middlewares"], ",")
 	require.Regexp(t, `^paas-0a1b2c3d-to-[0-9a-f]{8}$`, mw)
+	assert.Equal(t, mw+",redirect-to-https@file", l[www+"-http.middlewares"], "over HTTP nothing reaches the app, and no password is asked")
 	assert.Equal(t, "websecure", l[www+".entrypoints"])
 	assert.Equal(t, "letsencrypt", l[www+".tls.certresolver"], "its own certificate")
-	assert.Equal(t, "secure-headers@file,"+mw, l[www+".middlewares"], "no basic auth, no allowlist")
+	assert.Equal(t, "secure-headers@file,"+mw+",paas-0a1b2c3d-basicauth,paas-0a1b2c3d-ipallow", l[www+".middlewares"],
+		"the redirect first; what it doesn't match meets the service's basic auth and allowlist")
 	assert.Equal(t, "Host(`www.example.org`)", l[www+"-http.rule"])
 	assert.Equal(t, "web", l[www+"-http.entrypoints"])
 	assert.Equal(t, "true", l[middlewares+mw+".redirectregex.permanent"])
@@ -77,14 +82,14 @@ func TestRedirectLabels(t *testing.T) {
 	assert.Equal(t, "https://example.org/", re.ReplaceAllString("https://www.example.org/", l[middlewares+mw+".redirectregex.replacement"]))
 
 	// A temporary redirect to the same name is another middleware.
-	temporary := l[redirectRouter(t, l, "old.example.org")+".middlewares"]
-	assert.NotEqual(t, "secure-headers@file,"+mw, temporary)
-	assert.Equal(t, "false", l[middlewares+strings.TrimPrefix(temporary, "secure-headers@file,")+".redirectregex.permanent"])
+	temporary := strings.Split(l[redirectRouter(t, l, "old.example.org")+".middlewares"], ",")[1]
+	assert.NotEqual(t, mw, temporary)
+	assert.Equal(t, "false", l[middlewares+temporary+".redirectregex.permanent"])
 
 	// The routers and the middleware are named by what they do: the
 	// service's other names don't change them.
 	alone := buildTraefikLabels(id, []string{"www.example.org", "example.org"}, 8080, ac)
-	assert.Equal(t, mw, alone[www+"-http.middlewares"])
+	assert.Equal(t, l[www+"-http.middlewares"], alone[www+"-http.middlewares"])
 
 	// A compose stack: each router names the service, and "$" is doubled
 	// for compose's interpolation.
@@ -93,6 +98,18 @@ func TestRedirectLabels(t *testing.T) {
 	out, err := composeRouteOverride(id, "", "paas-network", route)
 	require.NoError(t, err)
 	assert.Contains(t, string(out), "https://example.org/$${1}")
+}
+
+// Without basic auth or an allowlist a redirect router has nothing after
+// the redirect over HTTPS: what it doesn't match is served as by the target.
+func TestRedirectLabelsWithoutAccessControl(t *testing.T) {
+	const id = "0a1b2c3d-1111-2222-3333-444455556666"
+	l := buildTraefikLabels(id, []string{"example.org", "www.example.org"}, 8080, service.AccessControl{
+		Redirects: map[string]service.Redirect{"www.example.org": {Target: "example.org", Permanent: true}}})
+	www := redirectRouter(t, l, "www.example.org")
+	mw, _, _ := strings.Cut(l[www+"-http.middlewares"], ",")
+	assert.Equal(t, "secure-headers@file,"+mw, l[www+".middlewares"])
+	assert.Equal(t, mw+",redirect-to-https@file", l[www+"-http.middlewares"])
 }
 
 // Compose interpolates $, so the override doubles it; the stack's container

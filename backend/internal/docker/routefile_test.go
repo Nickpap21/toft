@@ -20,6 +20,8 @@ func TestEveryLabelledRouteHasAFile(t *testing.T) {
 		"preview":  buildTraefikLabels(id, []string{"a.pr-1.example.com", "b.pr-1.example.com"}, 80, service.AccessControl{TLSDomains: []string{"*.pr-1.example.com", "pr-1.example.com"}, TLSResolver: "letsencrypt-dns"}),
 		"compose":  composeRouteLabels(id, "paas-env-net", &deployment.ComposeRoute{Service: "web", Domains: []string{"app.example.com"}, Port: 3000}),
 		"redirect": buildTraefikLabels(id, []string{"example.com", "www.example.com"}, 8080, service.AccessControl{Redirects: map[string]service.Redirect{"www.example.com": {Target: "example.com", Permanent: true}}}),
+		"redirect-auth": buildTraefikLabels(id, []string{"example.com", "www.example.com"}, 8080, service.AccessControl{BasicAuthUser: "u", BasicAuthPassword: "p", IPAllowlist: []string{"10.0.0.0/8"},
+			Redirects: map[string]service.Redirect{"www.example.com": {Target: "example.com", Permanent: true}}}),
 	}
 	for name, labels := range cases {
 		f, err := rollout.RoutesFor(id[:8], labels, []string{"paas-web-blue"})
