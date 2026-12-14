@@ -144,7 +144,7 @@ The project was called "paas" before it was Toft.
   `TOFT_TEST_DATABASE_URL` is set. `make test-db` starts their server and
   prints the value. Set but unreachable is a failure, not a skip.
 - Git tests need git 2.54+, `git-http-backend` and `ssh`; without them they
-  skip locally and fail in CI. Run them in `golang:1.26.11-alpine` with
+  skip locally and fail in CI. Run them in `golang:1.26.12-alpine` with
   `apk add git git-daemon openssh-client gcc musl-dev`.
 
 ### Domain model
