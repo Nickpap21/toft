@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The builder runs on the build machine and cross-compiles for the target
 # platform (release images are amd64 and arm64, D-61).
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 WORKDIR /app
 
 COPY go.mod go.sum ./
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/go/pkg/mod \
 # panel serves it to servers. The release job builds this stage on its own
 # (--target agent-bins) and signs what it outputs; the image then carries
 # those signed binaries from agent-dist/.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec AS agent-build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS agent-build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/root/go/pkg/mod \
@@ -43,7 +43,7 @@ FROM scratch AS agent-bins
 COPY --from=agent-build /agent/ /
 
 # alpine 3.24 for git 2.54, the oldest toft-git runs on (D-71).
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache ca-certificates tzdata git docker-cli
 # Compose: deploys to the control-plane server run `docker compose`.
 # buildx: builds there run on BuildKit (D-167); without it `docker build` is
